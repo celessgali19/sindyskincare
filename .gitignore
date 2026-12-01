@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.env
+.env.*
+!.env.example
+backend/uploads/
+*.log
+.DS_Store
+Thumbs.db
+# Llaves de cuentas de servicio de GCP: nunca al repositorio
+backend/credenciales/
+*gserviceaccount*.json

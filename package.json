@@ -1,0 +1,16 @@
+{
+  "name": "sindyskincare",
+  "private": true,
+  "description": "Tienda y panel de administración de SindySkinCare",
+  "engines": { "node": "20.x || 22.x" },
+  "scripts": {
+    "install:all": "npm --prefix backend install && npm --prefix admin install && npm --prefix store install",
+    "dev:api": "npm --prefix backend run dev",
+    "dev:admin": "npm --prefix admin run dev",
+    "dev:store": "npm --prefix store run dev",
+    "build": "npm --prefix backend run build && npm --prefix admin run build && npm --prefix store run build",
+    "heroku-postbuild": "npm --prefix backend ci --include=dev && npm --prefix admin ci --include=dev && npm --prefix store ci --include=dev && npm run build && npm --prefix backend prune --omit=dev && rm -rf admin/node_modules store/node_modules",
+    "start": "node backend/dist/server.js",
+    "test": "npm --prefix backend test"
+  }
+}

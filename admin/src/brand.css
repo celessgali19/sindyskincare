@@ -1,0 +1,30 @@
+@import '../../brand/brand.css';
+
+body {
+  background: var(--ssc-fondo);
+  font-weight: 400;
+}
+
+/* Tablas: encabezados en malva y filas con hover rosa suave. */
+.mantine-Table-th {
+  color: var(--ssc-malva-texto);
+  font-weight: 600;
+  font-size: var(--mantine-font-size-xs);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.mantine-Table-tr:hover > .mantine-Table-td {
+  background: var(--ssc-rosa-suave);
+}
+
+/* Menú lateral: el activo en rosa claro y negrita. */
+.mantine-NavLink-root[data-active] {
+  background: var(--ssc-rosa-claro);
+  color: var(--ssc-cafe);
+}
+.mantine-NavLink-root[data-active] .mantine-NavLink-label {
+  font-weight: 600;
+}
+.mantine-NavLink-root:not([data-active]):hover {
+  background: var(--ssc-rosa-suave);
+}

@@ -1,0 +1,45 @@
+/*
+ * Identidad visual de SindySkinCare como variables CSS.
+ * Para la tienda: importa este archivo y usa var(--ssc-rosa), etc.
+ * Mismos valores que tokens.ts.
+ * Las fuentes se cargan con el <link> de Google Fonts en el index.html (ver README).
+ */
+:root {
+  --ssc-rosa: #FD9FBD;          /* botones y acentos */
+  --ssc-rosa-medio: #FDADC8;    /* hover y bordes */
+  --ssc-rosa-claro: #FECCE0;    /* secciones y tarjetas */
+  --ssc-rosa-suave: #FFD8EA;    /* fondo suave */
+  --ssc-blanco: #FFFFFF;
+  --ssc-malva: #967678;         /* texto secundario grande, íconos */
+  --ssc-cafe: #5D4A4D;          /* títulos y texto principal */
+
+  /* Derivados para legibilidad */
+  --ssc-fondo: #FFFFFF;         /* fondo de página */
+  --ssc-malva-texto: #7A5F62;   /* texto secundario pequeño */
+  --ssc-cafe-profundo: #4A3A3D; /* texto sobre el rosa principal */
+
+  --ssc-font-script: 'Great Vibes', cursive;
+  --ssc-font-sans: 'Montserrat', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+}
+
+/* Logotipo: "Sindy" en caligráfica + "SkinCare" en sans fina. */
+.ssc-logo {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.15em;
+  color: var(--ssc-cafe);
+  line-height: 1;
+  white-space: nowrap;
+}
+.ssc-logo__sindy {
+  font-family: var(--ssc-font-script);
+  font-size: 1.9em;
+  font-weight: 400;
+}
+.ssc-logo__skincare {
+  font-family: var(--ssc-font-sans);
+  font-weight: 300;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  font-size: 0.8em;
+}

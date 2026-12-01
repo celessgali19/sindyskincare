@@ -1,0 +1,637 @@
+// Esquema de datos de SindySkinCare.
+// Compatible con MariaDB 10.4 (XAMPP local) y MySQL 8 (Cloud SQL).
+// Montos en quetzales con Decimal(10,2). Fechas en UTC.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+// ───────────────────────── Usuarios del panel ─────────────────────────
+
+enum Role {
+  ADMIN
+  OPERATOR
+}
+
+model User {
+  id             Int       @id @default(autoincrement())
+  email          String    @unique @db.VarChar(191)
+  name           String    @db.VarChar(120)
+  passwordHash   String    @db.VarChar(255)
+  role           Role      @default(OPERATOR)
+  active         Boolean   @default(true)
+  failedLogins   Int       @default(0)
+  lockedUntil    DateTime?
+  lastLoginAt    DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  movements      StockMovement[]
+  imports        ImportBatch[]
+  auditLogs      AuditLog[]
+  paymentReviews PaymentReport[]
+  orderReturns   OrderReturn[]
+
+  @@map("users")
+}
+
+// ───────────────────────── Catálogo ─────────────────────────
+
+enum BrandOrigin {
+  WESTERN
+  KOREAN
+  OTHER
+}
+
+model Brand {
+  id             Int         @id @default(autoincrement())
+  name           String      @db.VarChar(120)
+  // Nombre en minúsculas y sin tildes: evita duplicados como "CeraVe" y "CERAVE".
+  normalizedName String      @unique @db.VarChar(120)
+  slug           String      @unique @db.VarChar(140)
+  origin         BrandOrigin @default(OTHER)
+  logoUrl        String?     @db.VarChar(500)
+  featured       Boolean     @default(false)
+  visible        Boolean     @default(true)
+  sortOrder      Int         @default(0)
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+
+  products       Product[]
+
+  @@map("brands")
+}
+
+enum CategoryKind {
+  PRODUCT_TYPE // limpiadores, sérums, protector solar
+  SKIN_NEED // acné, manchas, piel grasa
+  KITS
+}
+
+model Category {
+  id             Int          @id @default(autoincrement())
+  name           String       @db.VarChar(120)
+  normalizedName String       @unique @db.VarChar(120)
+  slug           String       @unique @db.VarChar(140)
+  kind           CategoryKind @default(PRODUCT_TYPE)
+  description    String?      @db.Text
+  imageUrl       String?      @db.VarChar(500)
+  parentId       Int?
+  parent         Category?    @relation("CategoryTree", fields: [parentId], references: [id], onDelete: SetNull)
+  children       Category[]   @relation("CategoryTree")
+  featured       Boolean      @default(false)
+  visible        Boolean      @default(true)
+  sortOrder      Int          @default(0)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  products       ProductCategory[]
+
+  @@index([parentId])
+  @@map("categories")
+}
+
+model Product {
+  id             Int       @id @default(autoincrement())
+  name           String    @db.VarChar(200)
+  slug           String    @unique @db.VarChar(220)
+  brandId        Int?
+  brand          Brand?    @relation(fields: [brandId], references: [id], onDelete: SetNull)
+  shortDescription String? @db.VarChar(500)
+  description    String?   @db.Text
+  howToUse       String?   @db.Text
+  keyIngredients String?   @db.Text
+  precautions    String?   @db.Text
+  isKit          Boolean   @default(false)
+  isNew          Boolean   @default(false)
+  featured       Boolean   @default(false)
+  visible        Boolean   @default(true)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  variants       ProductVariant[]
+  categories     ProductCategory[]
+  images         ProductImage[]
+  related        RelatedProduct[] @relation("RelatedFrom")
+  relatedTo      RelatedProduct[] @relation("RelatedTo")
+
+  @@index([brandId])
+  @@index([visible, featured])
+  @@map("products")
+}
+
+model ProductCategory {
+  productId  Int
+  categoryId Int
+  product    Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  category   Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  @@id([productId, categoryId])
+  @@index([categoryId])
+  @@map("product_categories")
+}
+
+model RelatedProduct {
+  productId  Int
+  relatedId  Int
+  sortOrder  Int     @default(0)
+  product    Product @relation("RelatedFrom", fields: [productId], references: [id], onDelete: Cascade)
+  related    Product @relation("RelatedTo", fields: [relatedId], references: [id], onDelete: Cascade)
+
+  @@id([productId, relatedId])
+  @@index([relatedId])
+  @@map("related_products")
+}
+
+// Presentación vendible (20 oz, 40 oz...). Cada una tiene su SKU, precio y stock.
+model ProductVariant {
+  id                Int      @id @default(autoincrement())
+  productId         Int
+  product           Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  sku               String   @unique @db.VarChar(64)
+  barcode           String?  @unique @db.VarChar(64)
+  presentation      String   @db.VarChar(80)
+  price             Decimal  @db.Decimal(10, 2)
+  // Si es null se usa el mínimo general de Configuración.
+  lowStockThreshold Int?
+  visible           Boolean  @default(true)
+  sortOrder         Int      @default(0)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  lots              InventoryLot[]
+  movements         StockMovement[]
+  offers            Offer[]
+  orderItems        OrderItem[]
+  kitComponents     KitComponent[] @relation("KitParent")
+  usedInKits        KitComponent[] @relation("KitChild")
+  images            ProductImage[]
+
+  @@index([productId])
+  @@map("product_variants")
+}
+
+model ProductImage {
+  id         Int             @id @default(autoincrement())
+  productId  Int
+  product    Product         @relation(fields: [productId], references: [id], onDelete: Cascade)
+  variantId  Int?
+  variant    ProductVariant? @relation(fields: [variantId], references: [id], onDelete: SetNull)
+  url        String          @db.VarChar(500)
+  storageKey String          @db.VarChar(300) // ruta del objeto en Google Cloud Storage
+  alt        String?         @db.VarChar(200)
+  sortOrder  Int             @default(0) // 0 = portada
+  createdAt  DateTime        @default(now())
+
+  @@index([productId, sortOrder])
+  @@map("product_images")
+}
+
+// Un kit es una variante cuyo stock se toma de sus componentes al despachar.
+model KitComponent {
+  kitVariantId       Int
+  componentVariantId Int
+  quantity           Int            @default(1)
+  kit                ProductVariant @relation("KitParent", fields: [kitVariantId], references: [id], onDelete: Cascade)
+  component          ProductVariant @relation("KitChild", fields: [componentVariantId], references: [id], onDelete: Restrict)
+
+  @@id([kitVariantId, componentVariantId])
+  @@index([componentVariantId])
+  @@map("kit_components")
+}
+
+// ───────────────────────── Inventario ─────────────────────────
+
+model Supplier {
+  id        Int      @id @default(autoincrement())
+  name      String   @unique @db.VarChar(150)
+  phone     String?  @db.VarChar(40)
+  email     String?  @db.VarChar(191)
+  notes     String?  @db.Text
+  createdAt DateTime @default(now())
+
+  lots      InventoryLot[]
+
+  @@map("suppliers")
+}
+
+model InventoryLot {
+  id               Int            @id @default(autoincrement())
+  variantId        Int
+  variant          ProductVariant @relation(fields: [variantId], references: [id], onDelete: Restrict)
+  lotCode          String         @db.VarChar(64)
+  unitCost         Decimal        @db.Decimal(10, 2) // interno, nunca se expone en la tienda
+  quantityReceived Int
+  quantityOnHand   Int
+  expiresAt        DateTime?      @db.Date
+  receivedAt       DateTime       @default(now())
+  supplierId       Int?
+  supplier         Supplier?      @relation(fields: [supplierId], references: [id], onDelete: SetNull)
+  notes            String?        @db.VarChar(500)
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+
+  movements        StockMovement[]
+  allocations      OrderItemLot[]
+
+  @@unique([variantId, lotCode])
+  @@index([expiresAt])
+  @@index([variantId, expiresAt])
+  @@map("inventory_lots")
+}
+
+enum MovementType {
+  PURCHASE // entrada por compra
+  SHRINKAGE // merma: dañado, vencido, perdido
+  CUSTOMER_RETURN
+  COUNT_ADJUSTMENT // corrección por conteo físico (+ o -)
+  DISPATCH // salida al despachar un pedido
+}
+
+// Libro mayor del stock: nunca se edita ni se borra; el saldo del lote se mueve en la misma transacción.
+model StockMovement {
+  id            Int            @id @default(autoincrement())
+  variantId     Int
+  variant       ProductVariant @relation(fields: [variantId], references: [id], onDelete: Restrict)
+  lotId         Int
+  lot           InventoryLot   @relation(fields: [lotId], references: [id], onDelete: Restrict)
+  type          MovementType
+  quantity      Int // positivo entra, negativo sale
+  unitCost      Decimal        @db.Decimal(10, 2)
+  reason        String?        @db.VarChar(500)
+  userId        Int
+  user          User           @relation(fields: [userId], references: [id], onDelete: Restrict)
+  orderId       Int?
+  order         Order?         @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  importBatchId Int?
+  importBatch   ImportBatch?   @relation(fields: [importBatchId], references: [id], onDelete: SetNull)
+  createdAt     DateTime       @default(now())
+
+  @@index([variantId, createdAt])
+  @@index([lotId])
+  @@index([type, createdAt])
+  @@index([orderId])
+  @@map("stock_movements")
+}
+
+enum ImportType {
+  PRODUCTS
+  STOCK_ENTRIES
+}
+
+enum ImportStatus {
+  PREVIEW
+  COMPLETED
+  FAILED
+}
+
+model ImportBatch {
+  id        Int          @id @default(autoincrement())
+  type      ImportType
+  fileName  String       @db.VarChar(255)
+  status    ImportStatus @default(PREVIEW)
+  rowsTotal Int          @default(0)
+  rowsOk    Int          @default(0)
+  rowsError Int          @default(0)
+  errors    Json?
+  payload   Json? // filas ya validadas, listas para confirmar
+  userId    Int
+  user      User         @relation(fields: [userId], references: [id], onDelete: Restrict)
+  createdAt DateTime     @default(now())
+
+  movements StockMovement[]
+
+  @@map("import_batches")
+}
+
+// ───────────────────────── Ofertas y cupones ─────────────────────────
+
+enum OfferType {
+  FIXED_PRICE // precio final de oferta
+  PERCENT // porcentaje de descuento
+}
+
+model Offer {
+  id        Int            @id @default(autoincrement())
+  variantId Int
+  variant   ProductVariant @relation(fields: [variantId], references: [id], onDelete: Cascade)
+  type      OfferType
+  value     Decimal        @db.Decimal(10, 2)
+  startsAt  DateTime?
+  endsAt    DateTime?
+  active    Boolean        @default(true)
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+
+  @@index([variantId, active])
+  @@map("offers")
+}
+
+enum CouponType {
+  PERCENT
+  FIXED_AMOUNT
+}
+
+model Coupon {
+  id             Int        @id @default(autoincrement())
+  code           String     @unique @db.VarChar(40) // se guarda en mayúsculas
+  description    String?    @db.VarChar(255)
+  type           CouponType
+  value          Decimal    @db.Decimal(10, 2)
+  minSubtotal    Decimal?   @db.Decimal(10, 2)
+  maxUses        Int?
+  usesCount      Int        @default(0)
+  maxUsesPerCustomer Int?
+  startsAt       DateTime?
+  endsAt         DateTime?
+  active         Boolean    @default(true)
+  // Se muestra en la tienda como "cupón vigente".
+  showOnSite     Boolean    @default(false)
+  createdAt      DateTime   @default(now())
+  updatedAt      DateTime   @updatedAt
+
+  orders         Order[]
+
+  @@map("coupons")
+}
+
+// ───────────────────────── Clientes y pedidos ─────────────────────────
+
+model Customer {
+  id           Int      @id @default(autoincrement())
+  email        String   @unique @db.VarChar(191)
+  name         String   @db.VarChar(150)
+  phone        String?  @db.VarChar(40)
+  passwordHash String?  @db.VarChar(255)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  orders       Order[]
+
+  @@map("customers")
+}
+
+enum OrderStatus {
+  PENDING_PAYMENT
+  PAYMENT_REPORTED
+  PAID
+  DISPATCHED
+  DELIVERED
+  CANCELLED
+}
+
+model Order {
+  id              Int         @id @default(autoincrement())
+  number          String      @unique @db.VarChar(20)
+  customerId      Int?
+  customer        Customer?   @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  status          OrderStatus @default(PENDING_PAYMENT)
+  // Datos copiados al momento de la compra.
+  customerName    String      @db.VarChar(150)
+  customerEmail   String      @db.VarChar(191)
+  customerPhone   String      @db.VarChar(40)
+  shippingAddress String      @db.VarChar(500)
+  shippingCity    String      @db.VarChar(120)
+  shippingDept    String      @db.VarChar(120)
+  notes           String?     @db.VarChar(1000)
+  subtotal        Decimal     @db.Decimal(10, 2)
+  discountTotal   Decimal     @default(0) @db.Decimal(10, 2)
+  shippingTotal   Decimal     @default(0) @db.Decimal(10, 2)
+  total           Decimal     @db.Decimal(10, 2)
+  couponId        Int?
+  coupon          Coupon?     @relation(fields: [couponId], references: [id], onDelete: SetNull)
+  couponCode      String?     @db.VarChar(40)
+  dispatchedAt    DateTime?
+  cancelledAt     DateTime?
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+
+  items           OrderItem[]
+  payments        PaymentReport[]
+  movements       StockMovement[]
+  returns         OrderReturn[]
+
+  @@index([status, createdAt])
+  @@index([customerId])
+  @@map("orders")
+}
+
+model OrderItem {
+  id          Int            @id @default(autoincrement())
+  orderId     Int
+  order       Order          @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  variantId   Int
+  variant     ProductVariant @relation(fields: [variantId], references: [id], onDelete: Restrict)
+  productName String         @db.VarChar(200)
+  sku         String         @db.VarChar(64)
+  presentation String        @db.VarChar(80)
+  unitPrice   Decimal        @db.Decimal(10, 2) // precio cobrado (ya con oferta)
+  quantity    Int
+  lineTotal   Decimal        @db.Decimal(10, 2)
+
+  lots        OrderItemLot[]
+  returns     OrderReturn[]
+
+  @@index([orderId])
+  @@index([variantId])
+  @@map("order_items")
+}
+
+// De qué lote salió cada unidad: lo elige el admin al despachar (sugerido: el que vence antes).
+// Guarda el costo real para calcular la ganancia.
+model OrderItemLot {
+  id          Int          @id @default(autoincrement())
+  orderItemId Int
+  orderItem   OrderItem    @relation(fields: [orderItemId], references: [id], onDelete: Cascade)
+  lotId       Int
+  lot         InventoryLot @relation(fields: [lotId], references: [id], onDelete: Restrict)
+  quantity    Int
+  unitCost    Decimal      @db.Decimal(10, 2)
+  returnedQty Int          @default(0) // unidades de este lote ya devueltas por el cliente
+
+  @@index([orderItemId])
+  @@index([lotId])
+  @@map("order_item_lots")
+}
+
+// Devolución de un cliente registrada desde el pedido: resta la venta en los reportes.
+// Si el producto regresa en buen estado (restock), vuelve a los lotes de donde salió.
+model OrderReturn {
+  id          Int       @id @default(autoincrement())
+  orderId     Int
+  order       Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  orderItemId Int
+  orderItem   OrderItem @relation(fields: [orderItemId], references: [id], onDelete: Cascade)
+  quantity    Int
+  amount      Decimal   @db.Decimal(10, 2) // precio cobrado por esas unidades (antes de cupón)
+  cost        Decimal   @db.Decimal(10, 2) // costo real de esas unidades según sus lotes
+  restock     Boolean
+  reason      String    @db.VarChar(500)
+  userId      Int
+  user        User      @relation(fields: [userId], references: [id], onDelete: Restrict)
+  createdAt   DateTime  @default(now())
+
+  @@index([orderId])
+  @@index([orderItemId])
+  @@map("order_returns")
+}
+
+enum PaymentStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+// Formulario "Validar compra": el cliente reporta su transferencia o depósito.
+model PaymentReport {
+  id          Int           @id @default(autoincrement())
+  orderId     Int
+  order       Order         @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  bank        String        @db.VarChar(80)
+  reference   String        @db.VarChar(80)
+  amount      Decimal       @db.Decimal(10, 2)
+  paidAt      DateTime
+  receiptUrl  String?       @db.VarChar(500)
+  status      PaymentStatus @default(PENDING)
+  reviewedById Int?
+  reviewedBy  User?         @relation(fields: [reviewedById], references: [id], onDelete: SetNull)
+  reviewedAt  DateTime?
+  reviewNote  String?       @db.VarChar(500)
+  createdAt   DateTime      @default(now())
+
+  @@index([orderId])
+  @@index([status])
+  @@map("payment_reports")
+}
+
+// ───────────────────────── Módulos de la web ─────────────────────────
+
+model Banner {
+  id        Int       @id @default(autoincrement())
+  title     String    @db.VarChar(150)
+  imageUrl  String    @db.VarChar(500)
+  mobileImageUrl String? @db.VarChar(500)
+  linkUrl   String?   @db.VarChar(500)
+  startsAt  DateTime?
+  endsAt    DateTime?
+  visible   Boolean   @default(true)
+  sortOrder Int       @default(0)
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  @@map("banners")
+}
+
+enum SectionType {
+  HERO_BANNERS
+  CATEGORY_GRID
+  BRAND_LOGOS
+  PRODUCT_CAROUSEL
+  OFFERS
+  CUSTOM_HTML
+}
+
+model HomeSection {
+  id        Int         @id @default(autoincrement())
+  title     String      @db.VarChar(150)
+  type      SectionType
+  visible   Boolean     @default(true)
+  sortOrder Int         @default(0)
+  // Contenido libre solo para CUSTOM_HTML (se sanea al guardar).
+  content   String?     @db.Text
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
+
+  items     HomeSectionItem[]
+
+  @@map("home_sections")
+}
+
+// Elementos elegidos a mano para una sección (productos, categorías o marcas).
+model HomeSectionItem {
+  id         Int         @id @default(autoincrement())
+  sectionId  Int
+  section    HomeSection @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+  productId  Int?
+  categoryId Int?
+  brandId    Int?
+  sortOrder  Int         @default(0)
+
+  @@index([sectionId, sortOrder])
+  @@map("home_section_items")
+}
+
+enum MenuLocation {
+  HEADER
+  FOOTER
+}
+
+model MenuItem {
+  id        Int          @id @default(autoincrement())
+  location  MenuLocation
+  label     String       @db.VarChar(80)
+  url       String       @db.VarChar(500)
+  parentId  Int?
+  parent    MenuItem?    @relation("MenuTree", fields: [parentId], references: [id], onDelete: Cascade)
+  children  MenuItem[]   @relation("MenuTree")
+  isButton  Boolean      @default(false)
+  visible   Boolean      @default(true)
+  sortOrder Int          @default(0)
+
+  @@index([location, sortOrder])
+  @@map("menu_items")
+}
+
+model Page {
+  id        Int      @id @default(autoincrement())
+  slug      String   @unique @db.VarChar(120)
+  title     String   @db.VarChar(150)
+  content   String   @db.Text
+  visible   Boolean  @default(true)
+  updatedAt DateTime @updatedAt
+
+  @@map("pages")
+}
+
+model SocialLink {
+  id        Int     @id @default(autoincrement())
+  network   String  @unique @db.VarChar(40) // facebook, instagram, tiktok, whatsapp
+  url       String  @db.VarChar(500)
+  visible   Boolean @default(true)
+  sortOrder Int     @default(0)
+
+  @@map("social_links")
+}
+
+// Parámetros administrables: días de alerta, stock mínimo, ocultar vencidos,
+// máximo de imágenes, barra de anuncio, envío gratis, datos bancarios...
+model Setting {
+  key       String   @id @db.VarChar(80)
+  value     String   @db.Text // JSON serializado
+  updatedAt DateTime @updatedAt
+
+  @@map("settings")
+}
+
+// ───────────────────────── Bitácora ─────────────────────────
+
+model AuditLog {
+  id        Int      @id @default(autoincrement())
+  userId    Int?
+  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  action    String   @db.VarChar(40)
+  entity    String   @db.VarChar(60)
+  entityId  String?  @db.VarChar(40)
+  data      String?  @db.Text
+  ip        String?  @db.VarChar(45)
+  createdAt DateTime @default(now())
+
+  @@index([entity, entityId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
