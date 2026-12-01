@@ -14,7 +14,12 @@ import bcrypt from 'bcryptjs';
 import { PrismaClient } from '@prisma/client';
 import { normalizeName, slugify } from '../lib/normalize';
 import { passwordSchema } from '../lib/password';
+import { applyDatabaseUrl, missingDbMessage } from '../config/database';
 
+if (!applyDatabaseUrl()) {
+  console.error(`✖ ${missingDbMessage()}`);
+  process.exit(1);
+}
 const prisma = new PrismaClient();
 const isProd = process.env.NODE_ENV === 'production';
 const DEFAULT_EMAIL = 'admin@sindyskincare.com';

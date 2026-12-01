@@ -1,12 +1,24 @@
 // Configuración de la base de pruebas. Por seguridad, el nombre de la base
 // debe terminar en "_test": así nunca se borra la base real por error.
 import { execSync } from 'node:child_process';
+import fs from 'node:fs';
 import path from 'node:path';
+import dotenv from 'dotenv';
+import { databaseUrl } from '../src/config/database';
 
 export const DEFAULT_TEST_DB = 'mysql://root:@localhost:3306/sindyskincare_test';
 
+/** Mismo servidor, usuario y clave que DB_* del .env, pero con la base "<DB_NAME>_test". */
+function testUrlFromDotenv(): string | undefined {
+  const file = path.resolve(__dirname, '../.env');
+  if (!fs.existsSync(file)) return undefined;
+  const vars = dotenv.parse(fs.readFileSync(file));
+  if (!vars.DB_NAME) return undefined;
+  return databaseUrl({ ...vars, DATABASE_URL: undefined, DB_NAME: `${vars.DB_NAME.replace(/_test$/, '')}_test` });
+}
+
 export function testDatabaseUrl() {
-  const url = process.env.TEST_DATABASE_URL || DEFAULT_TEST_DB;
+  const url = process.env.TEST_DATABASE_URL || testUrlFromDotenv() || DEFAULT_TEST_DB;
   const name = new URL(url).pathname.replace(/^\//, '');
   if (!/_test$/.test(name)) {
     throw new Error(`TEST_DATABASE_URL debe apuntar a una base que termine en "_test" (recibí "${name}"). Las pruebas borran sus datos.`);

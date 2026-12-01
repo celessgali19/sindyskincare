@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import { z } from 'zod';
+import { applyDatabaseUrl, databaseUrl, missingDbMessage } from './database';
 
 /**
  * Credenciales de la cuenta de servicio de GCP en una sola variable (GCS_CREDENTIALS):
@@ -26,7 +27,9 @@ const schema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
     PORT: z.coerce.number().default(4000),
+    // Se arma con DB_HOST, DB_PORT, DB_NAME, DB_USER y DB_PASS (ver config/database.ts).
     DATABASE_URL: z.string().min(1),
+    DB_PORT: z.string().trim().regex(/^\d{0,5}$/, 'DB_PORT debe ser un número (por ejemplo 3306)').optional(),
     JWT_SECRET: z.string().min(32, 'JWT_SECRET debe tener al menos 32 caracteres'),
     CORS_ORIGINS: z.string().default(''),
     // Imágenes: "local" guarda en ./uploads (desarrollo); "gcs" usa Google Cloud Storage.
@@ -60,9 +63,15 @@ export type Env = z.infer<typeof schema>;
 
 /** Valida las variables de entorno. Nunca muestra valores, solo qué falta o está mal. */
 export function parseEnv(source: Record<string, string | undefined>) {
-  return schema.safeParse(source);
+  const url = databaseUrl(source);
+  return schema
+    .superRefine((_e, ctx) => {
+      if (!url) ctx.addIssue({ code: 'custom', path: ['DB_HOST'], message: missingDbMessage(source) });
+    })
+    .safeParse({ ...source, DATABASE_URL: url ?? 'pendiente' });
 }
 
+applyDatabaseUrl(); // antes de que Prisma se conecte
 const parsed = parseEnv(process.env);
 if (!parsed.success) {
   console.error('Variables de entorno inválidas:', parsed.error.flatten().fieldErrors);

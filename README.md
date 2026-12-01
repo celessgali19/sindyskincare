@@ -22,7 +22,7 @@ Necesitas **Node 20 o 22** y XAMPP con MySQL encendido.
    cd backend
    copy .env.example .env      # en Windows (en Mac/Linux: cp)
    ```
-   Abre `backend/.env` y revisa `DATABASE_URL` (por defecto `root` sin contraseña) y cambia `JWT_SECRET` por una cadena larga. Puedes generar una con:
+   Abre `backend/.env` y llena los datos de la base: `DB_HOST="localhost"`, `DB_PORT="3306"`, `DB_NAME="sindyskincare"`, `DB_USER="root"` y `DB_PASS` (vacía en XAMPP). Luego cambia `JWT_SECRET` por una cadena larga. Puedes generar una con:
    ```bash
    node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"
    ```
@@ -30,9 +30,10 @@ Necesitas **Node 20 o 22** y XAMPP con MySQL encendido.
    ```bash
    npm run install:all
    cd backend
-   npx prisma migrate deploy
+   npm run db:deploy
    npm run seed
    ```
+   Usa siempre los scripts `npm run db:deploy`, `db:migrate` y `db:studio` (o `npm run prisma -- <comando>`) en lugar de `npx prisma …`: arman la conexión con las variables `DB_*`, que Prisma por sí solo no entiende.
    `seed` crea el administrador (correo y contraseña de `SEED_ADMIN_EMAIL` y `SEED_ADMIN_PASSWORD` en `.env`), categorías y marcas base, menú, secciones de portada y páginas. **Cambia la contraseña al entrar** (menú de usuario → Cambiar contraseña).
 4. Arranca la API, el panel y la tienda en tres terminales:
    ```bash
@@ -43,7 +44,7 @@ Necesitas **Node 20 o 22** y XAMPP con MySQL encendido.
 
 > Si cambias `backend/prisma/schema.prisma`, crea una migración con `npm --prefix backend run db:migrate`.
 >
-> Al traer cambios que incluyen una migración nueva (carpeta `backend/prisma/migrations`), aplícala a tu base local con `cd backend && npx prisma migrate deploy`. Por ejemplo, la de devoluciones en el pedido (`20261130220000_devoluciones_pedido`).
+> Al traer cambios que incluyen una migración nueva (carpeta `backend/prisma/migrations`), aplícala a tu base local con `npm --prefix backend run db:deploy`. Por ejemplo, la de devoluciones en el pedido (`20261130220000_devoluciones_pedido`).
 
 ## Cómo funciona la tienda
 
@@ -77,7 +78,7 @@ En `backend/tests/` hay pruebas de punta a punta de todo el flujo, contra la API
    ```bash
    npm test
    ```
-   La primera vez crea las tablas. Si tu MySQL tiene otro usuario o contraseña, indica la base con la variable `TEST_DATABASE_URL` (por ejemplo, en PowerShell: `$env:TEST_DATABASE_URL="mysql://root:clave@localhost:3306/sindyskincare_test"; npm test`).
+   La primera vez crea las tablas. Usa el servidor, usuario y clave de `DB_*` en `backend/.env`, con la base `<DB_NAME>_test`. Para usar otra, indícala completa en `TEST_DATABASE_URL` (por ejemplo, en PowerShell: `$env:TEST_DATABASE_URL="mysql://root:clave@localhost:3306/otra_test"; npm test`).
 
 Tardan alrededor de medio minuto. Si alguna falla, el mensaje dice qué caso y qué se esperaba.
 
@@ -100,18 +101,14 @@ Ver `backend/prisma/schema.prisma`. Tablas principales: `products` → `product_
 
 ## Producción (Heroku + Cloud SQL + Cloud Storage)
 
-Variables de entorno en Heroku: `NODE_ENV=production`, `DATABASE_URL` (Cloud SQL, MySQL 8), `JWT_SECRET` y las de imágenes de abajo. El `Procfile` aplica las migraciones en cada despliegue (`release`) y arranca el servidor.
+Variables de entorno en Heroku: `NODE_ENV=production`, `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASS` y `DB_SSL` (Cloud SQL, MySQL 8), `JWT_SECRET` y las de imágenes de abajo. El `Procfile` aplica las migraciones en cada despliegue (`release`) y arranca el servidor.
 
 ### Desplegar en Heroku
 
 Al recibir el código, Heroku instala las tres carpetas, compila API, panel y tienda (`heroku-postbuild` en el `package.json` de la raíz), aplica las migraciones (`release`) y arranca con `npm start`. No hace falta subir `dist/` ni `node_modules/`.
 
 1. **Base de datos (Cloud SQL).** En la instancia: Conexiones → Redes → *IP pública* activada y, en *Redes autorizadas*, agrega `0.0.0.0/0` (Heroku no tiene IP fija). Por eso, en Seguridad, exige **solo conexiones SSL** y usa una contraseña larga. Crea la base `sindyskincare` (utf8mb4) y un usuario propio para la app (no `root`).
-   `DATABASE_URL` queda así (con SSL activo):
-   ```
-   mysql://USUARIO:CLAVE@IP_PUBLICA:3306/sindyskincare?sslaccept=accept_invalid_certs&connection_limit=5
-   ```
-   `accept_invalid_certs` cifra la conexión sin validar el certificado de Google, que no es de una autoridad pública. Si la clave tiene símbolos (`@`, `:`, `/`, `#`…), escríbelos codificados (`@` → `%40`).
+   Variables: `DB_HOST` = IP pública de la instancia, `DB_PORT=3306`, `DB_NAME=sindyskincare`, `DB_USER` y `DB_PASS` = el usuario de la app, y `DB_SSL=true`. Con `DB_SSL=true` la conexión va cifrada sin validar el certificado de Google, que no es de una autoridad pública. La clave puede llevar cualquier símbolo: se codifica sola.
 2. **Crear la app** (con la [CLI de Heroku](https://devcenter.heroku.com/articles/heroku-cli) instalada):
    ```bash
    heroku login
@@ -120,7 +117,8 @@ Al recibir el código, Heroku instala las tres carpetas, compila API, panel y ti
    ```
 3. **Variables** (Settings → Config Vars, o por consola):
    ```bash
-   heroku config:set NODE_ENV=production JWT_SECRET=<cadena-larga> DATABASE_URL="mysql://..." STORAGE_DRIVER=gcs GCS_BUCKET=<bucket> GCS_CREDENTIALS=<llave-en-base64>
+   heroku config:set NODE_ENV=production JWT_SECRET=<cadena-larga> STORAGE_DRIVER=gcs GCS_BUCKET=<bucket> GCS_CREDENTIALS=<llave-en-base64>
+   heroku config:set DB_HOST=<ip-publica> DB_PORT=3306 DB_NAME=sindyskincare DB_USER=<usuario> DB_PASS="<clave>" DB_SSL=true
    heroku config:set SEED_ON_DEPLOY=true SEED_ADMIN_EMAIL=tu@correo.com SEED_ADMIN_PASSWORD=<clave-segura>
    ```
    `CORS_ORIGINS` no hace falta: panel, tienda y API comparten dominio. `PORT` lo pone Heroku.
