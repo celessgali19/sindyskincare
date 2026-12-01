@@ -19,7 +19,7 @@ export async function resetDb() {
   await prisma.$executeRawUnsafe('SET FOREIGN_KEY_CHECKS = 0');
   for (const t of TABLES) await prisma.$executeRawUnsafe(`TRUNCATE TABLE \`${t}\``);
   await prisma.$executeRawUnsafe('SET FOREIGN_KEY_CHECKS = 1');
-  execSync('npx tsx prisma/seed.ts', { cwd: path.resolve(__dirname, '..'), env: { ...process.env, ...testEnv() }, stdio: 'pipe' });
+  execSync('npx tsx src/scripts/seed.ts', { cwd: path.resolve(__dirname, '..'), env: { ...process.env, ...testEnv() }, stdio: 'pipe' });
 }
 
 export const ADMIN = { email: testEnv().SEED_ADMIN_EMAIL, password: testEnv().SEED_ADMIN_PASSWORD };

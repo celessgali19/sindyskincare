@@ -7,6 +7,7 @@ import { ah, HttpError } from '../lib/http';
 import { body } from '../middleware/validate';
 import { clearSession, issueSession, requireAuth } from '../middleware/auth';
 import { audit } from '../lib/audit';
+import { passwordSchema } from '../lib/password';
 
 const r = Router();
 const MAX_FAILED = 5;
@@ -51,12 +52,7 @@ r.post('/logout', (req, res) => {
 
 r.get('/me', requireAuth, (req, res) => res.json({ user: req.user }));
 
-export const passwordSchema = z
-  .string()
-  .min(10, 'Mínimo 10 caracteres')
-  .max(200)
-  .regex(/[A-Za-z]/, 'Debe tener letras')
-  .regex(/[0-9]/, 'Debe tener números');
+export { passwordSchema };
 
 r.post(
   '/change-password',

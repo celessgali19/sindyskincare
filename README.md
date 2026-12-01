@@ -121,16 +121,27 @@ Al recibir el código, Heroku instala las tres carpetas, compila API, panel y ti
 3. **Variables** (Settings → Config Vars, o por consola):
    ```bash
    heroku config:set NODE_ENV=production JWT_SECRET=<cadena-larga> DATABASE_URL="mysql://..." STORAGE_DRIVER=gcs GCS_BUCKET=<bucket> GCS_CREDENTIALS=<llave-en-base64>
+   heroku config:set SEED_ON_DEPLOY=true SEED_ADMIN_EMAIL=tu@correo.com SEED_ADMIN_PASSWORD=<clave-segura>
    ```
    `CORS_ORIGINS` no hace falta: panel, tienda y API comparten dominio. `PORT` lo pone Heroku.
-4. **Subir el código:** `git push heroku main`. Revisa que la fase *release* diga que aplicó las migraciones.
-5. **Datos iniciales (solo la primera vez):** el seed usa `tsx`, que no queda instalado en producción, así que córrelo desde tu computadora contra la base de Cloud SQL:
-   ```powershell
-   cd backend
-   $env:DATABASE_URL="mysql://...cloud-sql..."; $env:SEED_ADMIN_EMAIL="tu@correo.com"; $env:SEED_ADMIN_PASSWORD="ClaveSegura123"; npm run seed
-   ```
-   Luego entra a `https://nombre-de-la-app.herokuapp.com/admin` y cambia la contraseña.
+4. **Subir el código:** `git push heroku main`. En la fase *release* (ver `heroku releases:output`) verás que aplicó las migraciones y qué datos iniciales creó.
+5. **Entrar:** `https://nombre-de-la-app.herokuapp.com/admin` con `SEED_ADMIN_EMAIL` y `SEED_ADMIN_PASSWORD`, y cambia la contraseña desde el panel.
 6. **Revisar:** `heroku logs --tail` y `https://nombre-de-la-app.herokuapp.com/api/health` (debe responder `{"ok":true}`).
+
+### Datos iniciales en cada despliegue
+
+La fase `release` del `Procfile` corre las migraciones y luego `node backend/dist/scripts/seed.js --on-deploy`, que **solo hace algo si `SEED_ON_DEPLOY=true`**. Para desactivarlo: `heroku config:set SEED_ON_DEPLOY=false`.
+
+Solo crea lo que falta y nunca modifica lo que ya existe:
+
+| Qué | Cuándo lo crea |
+|---|---|
+| Administrador (`SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD`) | Si no hay **ningún** usuario Administrador. Si ya hay uno, no toca su correo ni su contraseña. |
+| Categorías, marcas, menú, secciones de portada y páginas | Si la tabla está vacía. Lo que borres o renombres en el panel no vuelve a aparecer. |
+
+Si hace falta crear el administrador y `SEED_ADMIN_PASSWORD` falta, es la clave de ejemplo o no cumple la política (10 caracteres, letras y números), la fase *release* falla con un mensaje claro y Heroku mantiene la versión anterior. Una vez creado el administrador puedes borrar `SEED_ADMIN_PASSWORD` de las variables (`heroku config:unset SEED_ADMIN_PASSWORD`).
+
+Para correrlo a mano: `heroku run npm --prefix backend run seed:prod` (en tu computadora: `npm --prefix backend run seed`).
 
 Dominio propio: `heroku domains:add www.tudominio.com` y crea en tu DNS el CNAME que te indique; Heroku emite el certificado HTTPS solo (requiere dyno de pago, *Basic* o superior).
 
