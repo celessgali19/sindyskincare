@@ -1,5 +1,8 @@
-import { Alert, SimpleGrid, Paper, Text, Group, Table, Badge, Title, Stack, Anchor, ScrollArea } from '@mantine/core';
+import { useState } from 'react';
+import { Alert, SimpleGrid, Paper, Text, Group, Table, Badge, Title, Stack, Anchor, ScrollArea, Pagination } from '@mantine/core';
 import { Link } from 'react-router-dom';
+
+const LOW_PAGE_SIZE = 5;
 import { PageHeader } from '../components/ui';
 import { useApi } from '../lib/hooks';
 import { useAuth } from '../lib/auth';
@@ -19,6 +22,11 @@ export default function DashboardPage() {
   const { isAdmin } = useAuth();
   const { data: d } = useApi<any>('/admin/dashboard');
   const { data: alerts } = useApi<any>('/admin/inventory/alerts');
+  // Stock bajo: 5 por página. Si la lista se acorta, no quedarse en una página vacía.
+  const [lowPage, setLowPage] = useState(1);
+  const lowStock: any[] = alerts?.lowStock ?? [];
+  const lowPages = Math.ceil(lowStock.length / LOW_PAGE_SIZE);
+  const lowPageSafe = Math.min(lowPage, Math.max(1, lowPages));
   return (
     <>
       <PageHeader title="Tablero" description="Resumen y alertas de inventario" />
@@ -45,7 +53,7 @@ export default function DashboardPage() {
             <Table miw={400}>
               <Table.Thead><Table.Tr><Table.Th>Producto</Table.Th><Table.Th>SKU</Table.Th><Table.Th>Existencia</Table.Th><Table.Th>Mínimo</Table.Th></Table.Tr></Table.Thead>
               <Table.Tbody>
-                {alerts?.lowStock?.map((v: any) => (
+                {lowStock.slice((lowPageSafe - 1) * LOW_PAGE_SIZE, lowPageSafe * LOW_PAGE_SIZE).map((v: any) => (
                   <Table.Tr key={v.id}>
                     <Table.Td><Anchor component={Link} to={`/productos/${v.product.id}`}>{v.product.name} · {v.presentation}</Anchor></Table.Td>
                     <Table.Td>{v.sku}</Table.Td>
@@ -56,7 +64,8 @@ export default function DashboardPage() {
               </Table.Tbody>
             </Table>
           </ScrollArea>
-          {!alerts?.lowStock?.length && <Text c="dimmed" size="sm">Todo en orden</Text>}
+          {!lowStock.length && <Text c="dimmed" size="sm">Todo en orden</Text>}
+          {lowPages > 1 && <Group justify="center" mt="sm"><Pagination size="sm" total={lowPages} value={lowPageSafe} onChange={setLowPage} /></Group>}
         </Paper>
       </SimpleGrid>
     </>
