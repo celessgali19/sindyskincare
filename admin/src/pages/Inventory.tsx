@@ -9,7 +9,8 @@ import { useAuth } from '../lib/auth';
 import { PageHeader } from '../components/ui';
 import { VariantSelect } from '../components/VariantSelect';
 import { LotExpiry } from '../components/LotExpiry';
-import { dateOnly, dateTime, MOVEMENT, q, toISODate } from '../lib/format';
+import { LotCost } from '../components/LotCost';
+import { dateOnly, dateTime, MOVEMENT, toISODate } from '../lib/format';
 
 export default function InventoryPage() {
   const [params] = useSearchParams();
@@ -42,12 +43,12 @@ function EntryForm({ initialVariant }: { initialVariant: number | null }) {
   const addSupplier = useAction((name: string) => api.post<any>('/admin/inventory/suppliers', { name }), { success: 'Proveedor agregado', invalidate: ['/admin/inventory/suppliers'] });
   return (
     <Paper withBorder p="md" maw={720}>
-      <Text size="sm" c="dimmed" mb="md">Cada entrada crea un lote con su costo y fecha de vencimiento. Para muchas filas a la vez usa la carga desde Excel.</Text>
+      <Text size="sm" c="dimmed" mb="md">Cada entrada crea un lote con su costo y fecha de vencimiento. Si aún no sabes el costo déjalo vacío: lo registras después en la pestaña Lotes. Para muchas filas a la vez usa la carga desde Excel.</Text>
       <Stack>
         <VariantSelect value={f.variantId} onChange={(id) => setF({ ...f, variantId: id })} />
         <Grid>
           <Grid.Col span={{ base: 6, sm: 3 }}><NumberInput label="Cantidad" min={1} value={f.quantity} onChange={(v) => setF({ ...f, quantity: String(v) })} /></Grid.Col>
-          <Grid.Col span={{ base: 6, sm: 3 }}><NumberInput label="Costo unitario (Q)" min={0} decimalScale={2} value={f.unitCost} onChange={(v) => setF({ ...f, unitCost: String(v) })} /></Grid.Col>
+          <Grid.Col span={{ base: 6, sm: 3 }}><NumberInput label="Costo unitario (Q)" placeholder="Pendiente" description="Opcional" min={0} decimalScale={2} value={f.unitCost} onChange={(v) => setF({ ...f, unitCost: String(v) })} /></Grid.Col>
           <Grid.Col span={{ base: 6, sm: 3 }}><TextInput label="Lote" placeholder="Automático" value={f.lotCode} onChange={(e) => setF({ ...f, lotCode: e.currentTarget.value })} /></Grid.Col>
           <Grid.Col span={{ base: 6, sm: 3 }}><DateInput label="Vencimiento" clearable valueFormat="DD/MM/YYYY" value={f.expiresAt} onChange={(v) => setF({ ...f, expiresAt: v })} /></Grid.Col>
         </Grid>
@@ -58,8 +59,8 @@ function EntryForm({ initialVariant }: { initialVariant: number | null }) {
         </Group>
         <Textarea label="Nota" value={f.notes} onChange={(e) => setF({ ...f, notes: e.currentTarget.value })} />
         <Group justify="flex-end">
-          <Button loading={save.isPending} disabled={!f.variantId || !f.quantity || f.unitCost === ''}
-            onClick={() => save.mutate({ variantId: f.variantId, quantity: Number(f.quantity), unitCost: Number(f.unitCost), lotCode: f.lotCode || null, expiresAt: toISODate(f.expiresAt), supplierId: f.supplierId ? Number(f.supplierId) : null, notes: f.notes || null }, { onSuccess: () => setF({ ...blank, variantId: f.variantId }) })}>
+          <Button loading={save.isPending} disabled={!f.variantId || !f.quantity}
+            onClick={() => save.mutate({ variantId: f.variantId, quantity: Number(f.quantity), unitCost: f.unitCost === '' ? null : Number(f.unitCost), lotCode: f.lotCode || null, expiresAt: toISODate(f.expiresAt), supplierId: f.supplierId ? Number(f.supplierId) : null, notes: f.notes || null }, { onSuccess: () => setF({ ...blank, variantId: f.variantId }) })}>
             Registrar entrada
           </Button>
         </Group>
@@ -106,13 +107,15 @@ function LotsTable() {
   const [search, setSearch] = useState('');
   const [debounced] = useDebouncedValue(search, 300);
   const [withStock, setWithStock] = useState('true');
+  const [withoutCost, setWithoutCost] = useState(false);
   const [page, setPage] = useState(1);
-  const { data } = useApi<any>(`/admin/inventory/lots${qs({ q: debounced, withStock, page, pageSize: 30 })}`);
+  const { data } = useApi<any>(`/admin/inventory/lots${qs({ q: debounced, withStock, withoutCost: withoutCost ? 'true' : undefined, page, pageSize: 30 })}`);
   return (
     <Paper withBorder p="md">
       <Group mb="md">
         <TextInput placeholder="Buscar producto, SKU o lote" value={search} onChange={(e) => { setSearch(e.currentTarget.value); setPage(1); }} />
         <SegmentedControl data={[{ value: 'true', label: 'Con existencia' }, { value: 'false', label: 'Todos' }]} value={withStock} onChange={setWithStock} />
+        {isAdmin && <SegmentedControl data={[{ value: 'all', label: 'Cualquier costo' }, { value: 'missing', label: 'Sin costo' }]} value={withoutCost ? 'missing' : 'all'} onChange={(v) => { setWithoutCost(v === 'missing'); setPage(1); }} />}
       </Group>
       <ScrollArea>
         <Table miw={760}>
@@ -127,7 +130,7 @@ function LotsTable() {
                   <Table.Td><LotExpiry lot={l} /></Table.Td>
                   <Table.Td>{dateOnly(l.receivedAt)}</Table.Td>
                   <Table.Td>{l.quantityOnHand} / {l.quantityReceived}</Table.Td>
-                  {isAdmin && <Table.Td>{q(l.unitCost)}</Table.Td>}
+                  {isAdmin && <Table.Td><LotCost lot={l} /></Table.Td>}
                   <Table.Td>{l.supplier?.name ?? '—'}</Table.Td>
                 </Table.Tr>
               );

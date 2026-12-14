@@ -225,7 +225,7 @@ model InventoryLot {
   variantId        Int
   variant          ProductVariant @relation(fields: [variantId], references: [id], onDelete: Restrict)
   lotCode          String         @db.VarChar(64)
-  unitCost         Decimal        @db.Decimal(10, 2) // interno, nunca se expone en la tienda
+  unitCost         Decimal?       @db.Decimal(10, 2) // interno, nunca se expone en la tienda. Null = costo aún no registrado
   quantityReceived Int
   quantityOnHand   Int
   expiresAt        DateTime?      @db.Date
@@ -262,7 +262,7 @@ model StockMovement {
   lot           InventoryLot   @relation(fields: [lotId], references: [id], onDelete: Restrict)
   type          MovementType
   quantity      Int // positivo entra, negativo sale
-  unitCost      Decimal        @db.Decimal(10, 2)
+  unitCost      Decimal?       @db.Decimal(10, 2) // null = el lote aún no tiene costo
   reason        String?        @db.VarChar(500)
   userId        Int
   user          User           @relation(fields: [userId], references: [id], onDelete: Restrict)
@@ -451,7 +451,7 @@ model OrderItemLot {
   lotId       Int
   lot         InventoryLot @relation(fields: [lotId], references: [id], onDelete: Restrict)
   quantity    Int
-  unitCost    Decimal      @db.Decimal(10, 2)
+  unitCost    Decimal?     @db.Decimal(10, 2) // null = el lote no tenía costo al despachar (se completa al registrarlo)
   returnedQty Int          @default(0) // unidades de este lote ya devueltas por el cliente
 
   @@index([orderItemId])
@@ -469,7 +469,7 @@ model OrderReturn {
   orderItem   OrderItem @relation(fields: [orderItemId], references: [id], onDelete: Cascade)
   quantity    Int
   amount      Decimal   @db.Decimal(10, 2) // precio cobrado por esas unidades (antes de cupón)
-  cost        Decimal   @db.Decimal(10, 2) // costo real de esas unidades según sus lotes
+  cost        Decimal?  @db.Decimal(10, 2) // costo real de esas unidades según sus lotes; null = algún lote sin costo
   restock     Boolean
   reason      String    @db.VarChar(500)
   userId      Int

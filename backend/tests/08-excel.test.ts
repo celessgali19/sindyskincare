@@ -92,7 +92,7 @@ describe('Carga de productos', () => {
     expect(p.body.withErrors).toBe(1);
   });
 
-  it('marca errores por fila: marca o categoría inexistente, precio inválido, falta costo', async () => {
+  it('marca errores por fila: marca o categoría inexistente, precio inválido, fecha inválida (sin costo es solo aviso)', async () => {
     const buf = await xlsx(PRODUCT_HEADERS, [
       ['', 'Producto Malo 1', '1', 'Marca Fantasma', '', 10, '', '', '', '', '', ''],
       ['', 'Producto Malo 2', '1', '', 'Categoría Fantasma', 'diez', '', '', '', '', '', ''],
@@ -105,7 +105,8 @@ describe('Carga de productos', () => {
     expect(p.body.rows[4].errors).toContain('El precio debe ser mayor a Q0');
     expect(p.body.rows[0].errors).toContain('La marca "Marca Fantasma" no existe en el panel');
     expect(p.body.rows[1].errors).toEqual(expect.arrayContaining(['La categoría "Categoría Fantasma" no existe en el panel', 'Precio inválido']));
-    expect(p.body.rows[2].errors).toEqual(expect.arrayContaining(['Indica el costo para cargar inventario', 'Vencimiento inválido (usa AAAA-MM-DD)']));
+    expect(p.body.rows[2].errors).toEqual(['Vencimiento inválido (usa AAAA-MM-DD)']);
+    expect(p.body.rows[2].warnings).toEqual([expect.stringMatching(/^Sin costo/)]);
     // Sin confirmar la carga parcial no aplica nada; con confirmación aplica solo las válidas.
     expect((await commit(admin, p.body.batchId)).status).toBe(400);
     expect((await commit(admin, p.body.batchId, true)).body.applied).toBe(1);

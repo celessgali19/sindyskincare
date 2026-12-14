@@ -3,7 +3,7 @@ import ExcelJS from 'exceljs';
 import readXlsxFile from 'read-excel-file/node';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../lib/prisma';
-import { normalizeName, normalizeSku, slugify } from '../lib/normalize';
+import { looseKey, normalizeName, normalizeSku, slugify } from '../lib/normalize';
 import { receiveLot } from './inventory';
 import { buildSku, uniqueSku } from '../lib/sku';
 
@@ -23,7 +23,7 @@ export const COLUMNS: Record<ImportKind, { key: string; header: string; required
     { key: 'brand', header: 'Marca', width: 18, note: 'Debe existir en el panel. No importan mayúsculas ni tildes.' },
     { key: 'categories', header: 'Categoría', width: 24, note: 'Debe existir en el panel. Varias separadas por coma.' },
     { key: 'price', header: 'Precio (Q)', required: true, width: 12 },
-    { key: 'cost', header: 'Costo (Q)', width: 12, note: 'Interno. Obligatorio si hay cantidad.' },
+    { key: 'cost', header: 'Costo (Q)', width: 12, note: 'Interno, no se muestra en la tienda. Opcional: si no lo sabes déjalo vacío y regístralo después en Inventario > Lotes.' },
     { key: 'quantity', header: 'Cantidad', width: 10, note: 'Si es mayor a 0 entra como lote nuevo.' },
     { key: 'lot', header: 'Lote', width: 12, note: 'Opcional, vacío = automático.' },
     { key: 'expiresAt', header: 'Vencimiento', width: 14, note: 'AAAA-MM-DD o DD/MM/AAAA' },
@@ -33,7 +33,7 @@ export const COLUMNS: Record<ImportKind, { key: string; header: string; required
   STOCK_ENTRIES: [
     { key: 'sku', header: 'SKU', required: true, width: 18, note: 'Debe existir. Esta plantilla no crea productos.' },
     { key: 'quantity', header: 'Cantidad', required: true, width: 10 },
-    { key: 'cost', header: 'Costo unitario (Q)', required: true, width: 16 },
+    { key: 'cost', header: 'Costo unitario (Q)', width: 16, note: 'Opcional: si no lo sabes déjalo vacío y regístralo después en Inventario > Lotes.' },
     { key: 'lot', header: 'Lote', width: 12, note: 'Opcional, vacío = automático.' },
     { key: 'expiresAt', header: 'Vencimiento', width: 14, note: 'AAAA-MM-DD o DD/MM/AAAA' },
     { key: 'supplier', header: 'Proveedor', width: 22, note: 'Si no existe se crea.' },
@@ -79,8 +79,8 @@ export async function buildTemplate(kind: ImportKind): Promise<Buffer> {
   help.getColumn(1).width = 110;
   const lines =
     kind === 'PRODUCTS'
-      ? ['Crea o actualiza productos y carga su primer inventario.', 'Una fila por presentación (SKU). Las columnas moradas oscuras son obligatorias.', 'Marca y Categoría deben existir ya en el panel (ver hoja Listas).', 'Si el SKU ya existe se actualizan nombre, precio y textos, y la cantidad entra como lote nuevo.', 'Borra las filas de ejemplo antes de subir. Verás una vista previa con errores antes de confirmar.']
-      : ['Suma inventario a productos que ya existen. No cambia precios ni textos.', 'Cada fila crea un lote nuevo con su costo y vencimiento.', 'Borra la fila de ejemplo antes de subir.'];
+      ? ['Crea o actualiza productos y carga su primer inventario.', 'Una fila por presentación (SKU). Las columnas moradas oscuras son obligatorias.', 'Marca y Categoría deben existir ya en el panel (ver hoja Listas).', 'Si el SKU ya existe se actualizan nombre, precio y textos, y la cantidad entra como lote nuevo.', 'El costo es opcional: si no lo sabes déjalo vacío. El lote entra "sin costo" y lo completas después en Inventario > Lotes; mientras tanto los reportes de ganancia lo marcan como pendiente.', 'Borra las filas de ejemplo antes de subir. Verás una vista previa con errores antes de confirmar.']
+      : ['Suma inventario a productos que ya existen. No cambia precios ni textos.', 'Cada fila crea un lote nuevo con su costo y vencimiento. El costo es opcional: vacío = se registra después en Inventario > Lotes.', 'Borra la fila de ejemplo antes de subir.'];
   lines.forEach((l) => help.addRow([l]));
   return Buffer.from(await wb.xlsx.writeBuffer());
 }
@@ -129,12 +129,16 @@ function moneyError(label: string, n: number | null): string | null {
   if (n > MAX_MONEY) return `${label} demasiado alto (máximo Q9,999,999.99)`;
   return null;
 }
+/** Aviso (no error): el lote entra sin costo y se completa después. */
+export const NO_COST = 'Sin costo: el lote entra sin costo; regístralo después en Inventario > Lotes';
 const tooLong = (label: string, v: string, max: number) => (v.length > max ? `${label} demasiado largo (máximo ${max} caracteres)` : null);
 
 export interface RowResult {
   row: number;
   ok: boolean;
   errors: string[];
+  /** Avisos que no impiden cargar la fila (por ejemplo, lote sin costo). */
+  warnings: string[];
   action?: string;
   data: Record<string, unknown>;
 }
@@ -187,13 +191,20 @@ export async function validateProducts(rows: { row: number; v: Record<string, st
     existingPres.set(`${normalizeName(pv.product.name)}|${pv.product.brandId ?? ''}|${normalizeName(pv.presentation)}`, pv.sku);
   }
   const presInFile = new Set<string>();
-  const brandBy = new Map(brands.map((b) => [b.normalizedName, b]));
-  const catBy = new Map(cats.map((c) => [c.normalizedName, c]));
+  // Busca por nombre normalizado y, si no hay, ignorando también espacios y signos
+  // ("La Roche Posay" encuentra "La Roche-Posay"; "Loreal", "L'Oréal").
+  const lookup = <T extends { normalizedName: string; name: string }>(rows: T[]) => {
+    const exact = new Map(rows.map((r) => [r.normalizedName, r]));
+    const loose = new Map(rows.map((r) => [looseKey(r.name), r]));
+    return { get: (name: string) => exact.get(normalizeName(name)) ?? (looseKey(name) ? loose.get(looseKey(name)) : undefined), has: (name: string) => exact.has(normalizeName(name)) || (!!looseKey(name) && loose.has(looseKey(name))) };
+  };
+  const brandBy = lookup(brands);
+  const catBy = lookup(cats);
   const existing = new Map(variants.map((v) => [v.sku, v]));
   const seen = new Set<string>(rows.map((r) => normalizeSku(r.v.sku)).filter(Boolean));
   const inFile = new Set<string>();
   const skuExists = async (s: string) => !!(await prisma.productVariant.findUnique({ where: { sku: s } }));
-  const brandIdFor = (name: string) => (name ? brandBy.get(normalizeName(name))?.id : undefined);
+  const brandIdFor = (name: string) => (name ? brandBy.get(name)?.id : undefined);
 
   const out: RowResult[] = [];
   for (const { row, v } of rows) {
@@ -220,20 +231,21 @@ export async function validateProducts(rows: { row: number; v: Record<string, st
     const quantity = num(v.quantity) ?? 0;
     if (!Number.isInteger(quantity) || quantity < 0) errors.push('Cantidad debe ser un número entero');
     else if (quantity > MAX_QTY) errors.push(`Cantidad demasiado alta (máximo ${MAX_QTY.toLocaleString('en-US')})`);
-    if (quantity > 0 && cost == null) errors.push('Indica el costo para cargar inventario');
+    const warnings: string[] = [];
+    if (quantity > 0 && cost == null) warnings.push(NO_COST);
     const expiresAt = parseDate(v.expiresAt);
     if (expiresAt === 'invalid') errors.push('Vencimiento inválido (usa AAAA-MM-DD)');
     let brandId: number | null = null;
     if (v.brand) {
-      const b = brandBy.get(normalizeName(v.brand));
+      const b = brandBy.get(v.brand);
       if (!b) errors.push(`La marca "${v.brand}" no existe en el panel`);
       else brandId = b.id;
     }
     const categoryIds: number[] = [];
     // Varias categorías van separadas por coma, salvo que el nombre completo sea una categoría ("Cuerpo, manos y pies").
-    const catNames = catBy.has(normalizeName(v.categories)) ? [v.categories] : v.categories.split(',').map((s) => s.trim()).filter(Boolean);
+    const catNames = catBy.has(v.categories) ? [v.categories] : v.categories.split(',').map((s) => s.trim()).filter(Boolean);
     for (const name of catNames) {
-      const c = catBy.get(normalizeName(name));
+      const c = catBy.get(name);
       if (!c) errors.push(`La categoría "${name}" no existe en el panel`);
       else categoryIds.push(c.id);
     }
@@ -255,6 +267,7 @@ export async function validateProducts(rows: { row: number; v: Record<string, st
       row,
       ok: errors.length === 0,
       errors,
+      warnings,
       action: (ex ? (quantity > 0 ? 'Actualizar y sumar lote' : 'Actualizar') : quantity > 0 ? 'Crear con inventario' : 'Crear') + (generated ? ' (SKU generado)' : ''),
       data: { sku, name: v.name, presentation: v.presentation, brandId, brand: v.brand, categoryIds, categories: v.categories, price, cost, quantity, lot: v.lot || null, expiresAt: expiresAt instanceof Date ? expiresAt.toISOString().slice(0, 10) : null, description: v.description || null, visible },
     });
@@ -276,8 +289,8 @@ export async function validateEntries(rows: { row: number; v: Record<string, str
     if (quantity == null || !Number.isInteger(quantity) || quantity <= 0) errors.push('Cantidad debe ser un entero mayor a 0');
     else if (quantity > MAX_QTY) errors.push(`Cantidad demasiado alta (máximo ${MAX_QTY.toLocaleString('en-US')})`);
     const cost = num(v.cost);
-    if (cost == null) errors.push('Costo inválido');
-    else if (moneyError('Costo', cost)) errors.push(moneyError('Costo', cost)!);
+    const warnings = cost == null ? [NO_COST] : [];
+    if (moneyError('Costo', cost)) errors.push(moneyError('Costo', cost)!);
     for (const e of [tooLong('Lote', v.lot, LIMITS.lot), tooLong('Proveedor', v.supplier, LIMITS.supplier), tooLong('Nota', v.notes, LIMITS.notes)]) if (e) errors.push(e);
     const expiresAt = parseDate(v.expiresAt);
     if (expiresAt === 'invalid') errors.push('Vencimiento inválido (usa AAAA-MM-DD)');
@@ -292,6 +305,7 @@ export async function validateEntries(rows: { row: number; v: Record<string, str
       row,
       ok: errors.length === 0,
       errors,
+      warnings,
       action: 'Sumar lote',
       data: { sku, variantId: variant?.id, product: variant ? `${variant.product.name} ${variant.presentation}` : null, quantity, cost, lot: v.lot || null, expiresAt: expiresAt instanceof Date ? expiresAt.toISOString().slice(0, 10) : null, supplier: v.supplier || null, notes: v.notes || null },
     };
@@ -321,7 +335,7 @@ export async function applyImport(kind: ImportKind, rows: RowResult[], userId: n
             }
             supplierId = supplierIds.get(key)!;
           }
-          await receiveLot(tx, { variantId: d.variantId as number, quantity: d.quantity as number, unitCost: d.cost as number, lotCode: d.lot as string | null, expiresAt: d.expiresAt ? new Date(d.expiresAt as string) : null, supplierId, notes: (d.notes as string) ?? null, userId, importBatchId: batchId });
+          await receiveLot(tx, { variantId: d.variantId as number, quantity: d.quantity as number, unitCost: (d.cost as number | null) ?? null, lotCode: d.lot as string | null, expiresAt: d.expiresAt ? new Date(d.expiresAt as string) : null, supplierId, notes: (d.notes as string) ?? null, userId, importBatchId: batchId });
         }
         return;
       }
@@ -346,7 +360,7 @@ export async function applyImport(kind: ImportKind, rows: RowResult[], userId: n
         const catIds = d.categoryIds as number[];
         if (catIds.length) await tx.productCategory.createMany({ data: catIds.map((categoryId) => ({ productId: variant!.productId, categoryId })), skipDuplicates: true });
         if ((d.quantity as number) > 0) {
-          await receiveLot(tx, { variantId: variant.id, quantity: d.quantity as number, unitCost: d.cost as number, lotCode: d.lot as string | null, expiresAt: d.expiresAt ? new Date(d.expiresAt as string) : null, userId, importBatchId: batchId, notes: 'Carga masiva' });
+          await receiveLot(tx, { variantId: variant.id, quantity: d.quantity as number, unitCost: (d.cost as number | null) ?? null, lotCode: d.lot as string | null, expiresAt: d.expiresAt ? new Date(d.expiresAt as string) : null, userId, importBatchId: batchId, notes: 'Carga masiva' });
         }
       }
     },

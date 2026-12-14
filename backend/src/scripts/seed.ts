@@ -4,15 +4,19 @@
 //  - Administrador: se crea solo si no hay ningún usuario con rol Administrador.
 //  - Categorías, marcas, menú, secciones y páginas: se cargan solo si su tabla está vacía,
 //    así lo que se borre o renombre en el panel no vuelve a aparecer en el siguiente despliegue.
+//  - Con --catalogo agrega las marcas y categorías de la lista que falten aunque la tabla ya tenga datos.
+//    Compara sin mayúsculas, tildes, espacios ni signos ("La Roche Posay" = "La Roche-Posay"), así no duplica
+//    y no cambia las que ya existen.
 //
 // Uso:
 //   npm --prefix backend run seed                     (en tu computadora, con tsx)
 //   node backend/dist/scripts/seed.js                 (compilado, por ejemplo en Heroku)
+//   npm --prefix backend run seed -- --catalogo       (agrega marcas y categorías de la lista que falten)
 //   node backend/dist/scripts/seed.js --on-deploy     (fase release del Procfile: solo corre si SEED_ON_DEPLOY=true)
 import 'dotenv/config';
 import bcrypt from 'bcryptjs';
 import { PrismaClient } from '@prisma/client';
-import { normalizeName, slugify } from '../lib/normalize';
+import { looseKey, normalizeName, slugify } from '../lib/normalize';
 import { passwordSchema } from '../lib/password';
 import { applyDatabaseUrl, missingDbMessage } from '../config/database';
 
@@ -51,22 +55,43 @@ async function seedAdmin() {
   console.log(`✔ Administrador creado: ${email}. Cambia la contraseña al entrar al panel.`);
 }
 
-async function seedCategories() {
-  if (await prisma.category.count()) return console.log('· Categorías: ya hay datos, no se tocan.');
-  const cats: [string, 'PRODUCT_TYPE' | 'SKIN_NEED' | 'KITS'][] = [
-    ['Limpiadores', 'PRODUCT_TYPE'], ['Tónicos', 'PRODUCT_TYPE'], ['Sérums', 'PRODUCT_TYPE'], ['Hidratantes', 'PRODUCT_TYPE'], ['Protector solar', 'PRODUCT_TYPE'], ['Contorno de ojos', 'PRODUCT_TYPE'], ['Mascarillas', 'PRODUCT_TYPE'], ['Exfoliantes', 'PRODUCT_TYPE'],
-    ['Acné', 'SKIN_NEED'], ['Manchas', 'SKIN_NEED'], ['Piel grasa', 'SKIN_NEED'], ['Piel seca', 'SKIN_NEED'], ['Piel sensible', 'SKIN_NEED'], ['Antiedad', 'SKIN_NEED'],
-    ['Kits', 'KITS'],
-  ];
-  await prisma.category.createMany({ data: cats.map(([name, kind], i) => ({ name, kind, normalizedName: normalizeName(name), slug: slugify(name), sortOrder: i })) });
-  console.log(`✔ Categorías: ${cats.length} creadas.`);
+const CATEGORIES: [string, 'PRODUCT_TYPE' | 'SKIN_NEED' | 'KITS'][] = [
+  ['Limpiadores', 'PRODUCT_TYPE'], ['Tónicos', 'PRODUCT_TYPE'], ['Sérums', 'PRODUCT_TYPE'], ['Hidratantes', 'PRODUCT_TYPE'], ['Protector solar', 'PRODUCT_TYPE'], ['Contorno de ojos', 'PRODUCT_TYPE'], ['Mascarillas', 'PRODUCT_TYPE'], ['Exfoliantes', 'PRODUCT_TYPE'], ['Cuidado capilar', 'PRODUCT_TYPE'],
+  ['Acné', 'SKIN_NEED'], ['Manchas', 'SKIN_NEED'], ['Piel grasa', 'SKIN_NEED'], ['Piel seca', 'SKIN_NEED'], ['Piel sensible', 'SKIN_NEED'], ['Antiedad', 'SKIN_NEED'], ['Bebés', 'SKIN_NEED'],
+  ['Kits', 'KITS'],
+];
+
+// Marcas que vende SindySkinCare (inventario de diciembre 2026).
+const BRANDS: [string, 'WESTERN' | 'KOREAN' | 'OTHER'][] = [
+  ['CeraVe', 'WESTERN'], ['La Roche-Posay', 'WESTERN'], ['The Ordinary', 'WESTERN'], ['Eucerin', 'WESTERN'], ['Isdin', 'WESTERN'], ['Vichy', 'WESTERN'],
+  ['Bioderma', 'WESTERN'], ['Garnier', 'WESTERN'], ['Neutrogena', 'WESTERN'], ["L'Oréal", 'WESTERN'], ["Paula's Choice", 'WESTERN'], ['Sesderma', 'WESTERN'], ['Nivea', 'WESTERN'],
+  ['Dermix', 'OTHER'], ['PROSA', 'OTHER'],
+  ['COSRX', 'KOREAN'], ['Beauty of Joseon', 'KOREAN'], ['Anua', 'KOREAN'], ['SKIN1004', 'KOREAN'], ['Medicube', 'KOREAN'], ['Mixsoon', 'KOREAN'], ['Dr. Althea', 'KOREAN'], ['Tocobo', 'KOREAN'],
+];
+
+/** Lo de la lista que no existe todavía (comparando sin mayúsculas, tildes, espacios ni signos). */
+const missing = <T extends [string, ...unknown[]]>(list: T[], existing: string[]) => {
+  const have = new Set(existing.map(looseKey));
+  return list.filter(([name]) => !have.has(looseKey(name)));
+};
+
+async function seedCategories(addMissing: boolean) {
+  const existing = await prisma.category.findMany({ select: { name: true, sortOrder: true } });
+  if (existing.length && !addMissing) return console.log('· Categorías: ya hay datos, no se tocan.');
+  const add = missing(CATEGORIES, existing.map((c) => c.name));
+  if (!add.length) return console.log('· Categorías: no falta ninguna.');
+  const start = existing.length ? Math.max(...existing.map((c) => c.sortOrder)) + 1 : 0;
+  await prisma.category.createMany({ data: add.map(([name, kind], i) => ({ name, kind, normalizedName: normalizeName(name), slug: slugify(name), sortOrder: start + i })), skipDuplicates: true });
+  console.log(`✔ Categorías: ${add.length} ${add.length === 1 ? 'creada' : 'creadas'} (${add.map(([n]) => n).join(', ')}).`);
 }
 
-async function seedBrands() {
-  if (await prisma.brand.count()) return console.log('· Marcas: ya hay datos, no se tocan.');
-  const brands: [string, 'WESTERN' | 'KOREAN'][] = [['CeraVe', 'WESTERN'], ['La Roche-Posay', 'WESTERN'], ['The Ordinary', 'WESTERN'], ['COSRX', 'KOREAN'], ['Beauty of Joseon', 'KOREAN'], ['Anua', 'KOREAN']];
-  await prisma.brand.createMany({ data: brands.map(([name, origin]) => ({ name, origin, normalizedName: normalizeName(name), slug: slugify(name) })) });
-  console.log(`✔ Marcas: ${brands.length} creadas.`);
+async function seedBrands(addMissing: boolean) {
+  const existing = await prisma.brand.findMany({ select: { name: true } });
+  if (existing.length && !addMissing) return console.log('· Marcas: ya hay datos, no se tocan.');
+  const add = missing(BRANDS, existing.map((b) => b.name));
+  if (!add.length) return console.log('· Marcas: no falta ninguna.');
+  await prisma.brand.createMany({ data: add.map(([name, origin]) => ({ name, origin, normalizedName: normalizeName(name), slug: slugify(name) })), skipDuplicates: true });
+  console.log(`✔ Marcas: ${add.length} ${add.length === 1 ? 'creada' : 'creadas'} (${add.map(([n]) => n).join(', ')}).`);
 }
 
 async function seedMenu() {
@@ -124,8 +149,9 @@ async function main() {
   }
   console.log('Datos iniciales: revisando qué falta…');
   await seedAdmin();
-  await seedCategories();
-  await seedBrands();
+  const addMissing = process.argv.includes('--catalogo');
+  await seedCategories(addMissing);
+  await seedBrands(addMissing);
   await seedMenu();
   await seedHomeSections();
   await seedPages();

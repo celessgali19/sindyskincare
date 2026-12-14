@@ -3,21 +3,23 @@ import { z } from 'zod';
 import type { Prisma } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { ah, badRequest, HttpError, idParam } from '../lib/http';
-import { body, money, optDate, pagination, query } from '../middleware/validate';
+import { body, money, optDate, optMoney, pagination, query } from '../middleware/validate';
 import { audit } from '../lib/audit';
 import { hideCosts } from '../lib/visibility';
-import { adjustLot, receiveLot, stockSummary, todayUTC } from '../services/inventory';
+import { adjustLot, receiveLot, setLotCost, stockSummary, todayUTC } from '../services/inventory';
 import { getSettings } from '../lib/settings';
 
 const r = Router();
 const variantSel = { select: { id: true, sku: true, presentation: true, product: { select: { id: true, name: true } } } } as const;
 
 r.get('/lots', ah(async (req, res) => {
-  const q = query(req, pagination.extend({ variantId: z.coerce.number().int().optional(), productId: z.coerce.number().int().optional(), withStock: z.enum(['true', 'false']).optional() }));
+  const q = query(req, pagination.extend({ variantId: z.coerce.number().int().optional(), productId: z.coerce.number().int().optional(), withStock: z.enum(['true', 'false']).optional(), withoutCost: z.enum(['true', 'false']).optional() }));
   const where: Prisma.InventoryLotWhereInput = {
     ...(q.variantId ? { variantId: q.variantId } : {}),
     ...(q.productId ? { variant: { productId: q.productId } } : {}),
     ...(q.withStock === 'true' ? { quantityOnHand: { gt: 0 } } : {}),
+    // Lotes que entraron sin costo (para completarlos). Solo admin: el operador no ve costos.
+    ...(q.withoutCost === 'true' && req.user!.role === 'ADMIN' ? { unitCost: null } : {}),
     ...(q.q ? { OR: [{ lotCode: { contains: q.q } }, { variant: { sku: { contains: q.q } } }, { variant: { product: { name: { contains: q.q } } } }] } : {}),
   };
   const [total, items] = await Promise.all([
@@ -27,16 +29,25 @@ r.get('/lots', ah(async (req, res) => {
   res.json(hideCosts(req, { total, page: q.page, pageSize: q.pageSize, items }));
 }));
 
-// Corrige la fecha de vencimiento de un lote ya registrado (null = sin vencimiento).
+// Corrige la fecha de vencimiento de un lote ya registrado (null = sin vencimiento)
+// y/o registra su costo (solo administradores: el operador no ve costos).
 r.patch('/lots/:id', ah(async (req, res) => {
   const id = idParam(req);
-  const d = body(req, z.object({ expiresAt: optDate, reason: z.string().trim().max(500).nullish() }));
-  if (d.expiresAt === undefined) throw badRequest('Indica la fecha de vencimiento');
-  const before = await prisma.inventoryLot.findUnique({ where: { id }, select: { expiresAt: true, lotCode: true } });
+  const d = body(req, z.object({ expiresAt: optDate, unitCost: z.preprocess((v) => (v === '' || v === null ? undefined : v), money.optional()), reason: z.string().trim().max(500).nullish() }));
+  if (d.expiresAt === undefined && d.unitCost === undefined) throw badRequest('Indica la fecha de vencimiento o el costo');
+  if (d.unitCost !== undefined && req.user!.role !== 'ADMIN') throw new HttpError(403, 'Solo un administrador puede registrar costos');
+  const before = await prisma.inventoryLot.findUnique({ where: { id }, select: { expiresAt: true, lotCode: true, unitCost: true } });
   if (!before) throw new HttpError(404, 'Lote no encontrado');
-  const lot = await prisma.inventoryLot.update({ where: { id }, data: { expiresAt: d.expiresAt }, include: { variant: variantSel, supplier: { select: { id: true, name: true } } } });
-  const iso = (v: Date | null) => (v ? v.toISOString().slice(0, 10) : null);
-  await audit(req, 'lot-expiry', 'lot', id, { lotCode: before.lotCode, from: iso(before.expiresAt), to: iso(lot.expiresAt), reason: d.reason ?? null });
+  if (d.unitCost !== undefined) {
+    const r2 = await setLotCost(id, d.unitCost);
+    await audit(req, 'lot-cost', 'lot', id, { lotCode: before.lotCode, from: before.unitCost == null ? null : Number(before.unitCost), to: d.unitCost, filled: { despachos: r2.allocations, movimientos: r2.movements, devoluciones: r2.returns }, reason: d.reason ?? null });
+  }
+  if (d.expiresAt !== undefined) {
+    await prisma.inventoryLot.update({ where: { id }, data: { expiresAt: d.expiresAt } });
+    const iso = (v: Date | null) => (v ? v.toISOString().slice(0, 10) : null);
+    await audit(req, 'lot-expiry', 'lot', id, { lotCode: before.lotCode, from: iso(before.expiresAt), to: iso(d.expiresAt), reason: d.reason ?? null });
+  }
+  const lot = await prisma.inventoryLot.findUniqueOrThrow({ where: { id }, include: { variant: variantSel, supplier: { select: { id: true, name: true } } } });
   res.json(hideCosts(req, lot));
 }));
 
@@ -45,7 +56,7 @@ r.post('/entries', ah(async (req, res) => {
   const d = body(req, z.object({
     variantId: z.coerce.number().int().positive(),
     quantity: z.coerce.number().int().min(1).max(100000),
-    unitCost: money,
+    unitCost: optMoney, // opcional: vacío = costo pendiente, se registra después en Lotes
     lotCode: z.string().trim().max(64).nullish(),
     expiresAt: optDate,
     supplierId: z.coerce.number().int().positive().nullish(),

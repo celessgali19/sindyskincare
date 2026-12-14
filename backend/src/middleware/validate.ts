@@ -13,6 +13,8 @@ export const query = <T extends ZodTypeAny>(req: Request, schema: T) => parse(sc
 
 // Esquemas reutilizables
 export const money = z.coerce.number().min(0).max(9_999_999).multipleOf(0.01);
+/** Monto opcional: vacío o null = sin dato (no se convierte en Q0). */
+export const optMoney = z.preprocess((v) => (v === '' || v === undefined ? null : v), money.nullable());
 // Fecha opcional: undefined = no cambiar, '' o null = sin fecha, otro valor = fecha.
 // Ojo: z.coerce.date() convierte null en 1970-01-01, por eso null/'' se resuelven antes.
 export const optDate = z

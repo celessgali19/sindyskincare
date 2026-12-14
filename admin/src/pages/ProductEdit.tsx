@@ -10,6 +10,7 @@ import { fail, ok, useAction, useApi } from '../lib/hooks';
 import { useAuth } from '../lib/auth';
 import { PageHeader } from '../components/ui';
 import { VariantSelect } from '../components/VariantSelect';
+import { LotCost } from '../components/LotCost';
 import { LotExpiry } from '../components/LotExpiry';
 import { dateOnly, q } from '../lib/format';
 import { OfferForm } from './Offers';
@@ -281,7 +282,7 @@ function LotsCard({ product }: { product: any }) {
           <Table.Thead><Table.Tr><Table.Th>Presentación</Table.Th><Table.Th>Lote</Table.Th><Table.Th>Vence</Table.Th><Table.Th>Unid.</Table.Th>{isAdmin && <Table.Th>Costo</Table.Th>}</Table.Tr></Table.Thead>
           <Table.Tbody>
             {lots.map((l: any) => (
-              <Table.Tr key={l.id}><Table.Td>{l.variant.presentation}</Table.Td><Table.Td>{l.lotCode}</Table.Td><Table.Td><LotExpiry lot={l} /></Table.Td><Table.Td>{l.quantityOnHand}</Table.Td>{isAdmin && <Table.Td>{q(l.unitCost)}</Table.Td>}</Table.Tr>
+              <Table.Tr key={l.id}><Table.Td>{l.variant.presentation}</Table.Td><Table.Td>{l.lotCode}</Table.Td><Table.Td><LotExpiry lot={l} /></Table.Td><Table.Td>{l.quantityOnHand}</Table.Td>{isAdmin && <Table.Td><LotCost lot={l} /></Table.Td>}</Table.Tr>
             ))}
           </Table.Tbody>
         </Table>

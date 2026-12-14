@@ -15,6 +15,7 @@ export default function ImportPage() {
   const [preview, setPreview] = useState<any>(null);
   const [busy, setBusy] = useState(false);
   const { data: history = [], refetch } = useApi<any[]>('/admin/imports');
+  const noCost = preview ? preview.rows.filter((r: any) => r.ok && r.warnings?.length).length : 0;
 
   const upload = async (file: File | null) => {
     if (!file) return;
@@ -56,11 +57,12 @@ export default function ImportPage() {
               <List.Item>Una fila por presentación (SKU). Si dejas el SKU vacío se genera solo.</List.Item>
               <List.Item>Marca y Categoría deben existir en el panel; la plantilla trae listas desplegables con las actuales.</List.Item>
               <List.Item>Si el SKU ya existe se actualizan nombre, precio y descripción, y la cantidad entra como lote nuevo.</List.Item>
+              <List.Item>El costo es opcional: si no lo sabes déjalo vacío y regístralo después en Inventario &gt; Lotes.</List.Item>
             </List>
           ) : (
             <List size="sm" spacing={4} mb="sm">
               <List.Item>Solo suma inventario a SKU que ya existen. No cambia precios ni textos.</List.Item>
-              <List.Item>Cada fila crea un lote con su costo y vencimiento. El proveedor se crea si no existe.</List.Item>
+              <List.Item>Cada fila crea un lote con su costo y vencimiento (el costo es opcional). El proveedor se crea si no existe.</List.Item>
             </List>
           )}
           <Button variant="light" leftSection={<IconDownload size={16} />} onClick={() => download(`/admin/imports/templates/${kind}`)}>Descargar plantilla</Button>
@@ -81,6 +83,7 @@ export default function ImportPage() {
               <Title order={5}>3. Revisa y confirma</Title>
               <Badge color="green">{preview.ok} correctas</Badge>
               {preview.withErrors > 0 && <Badge color="red">{preview.withErrors} con errores</Badge>}
+              {noCost > 0 && <Badge color="orange">{noCost} sin costo</Badge>}
             </Group>
             <Group>
               <Button variant="default" onClick={() => setPreview(null)}>Descartar</Button>
@@ -92,7 +95,7 @@ export default function ImportPage() {
           <ScrollArea h={460}>
             <Table stickyHeader miw={800} fz="sm">
               <Table.Thead>
-                <Table.Tr><Table.Th>Fila</Table.Th><Table.Th>SKU</Table.Th><Table.Th>{kind === 'products' ? 'Producto' : 'Producto'}</Table.Th>{kind === 'products' && <Table.Th>Precio</Table.Th>}<Table.Th>Cant.</Table.Th><Table.Th>Vence</Table.Th><Table.Th>Acción</Table.Th><Table.Th>Errores</Table.Th></Table.Tr>
+                <Table.Tr><Table.Th>Fila</Table.Th><Table.Th>SKU</Table.Th><Table.Th>{kind === 'products' ? 'Producto' : 'Producto'}</Table.Th>{kind === 'products' && <Table.Th>Precio</Table.Th>}<Table.Th>Cant.</Table.Th><Table.Th>Vence</Table.Th><Table.Th>Acción</Table.Th><Table.Th>Errores y avisos</Table.Th></Table.Tr>
               </Table.Thead>
               <Table.Tbody>
                 {preview.rows.map((r: any) => (
@@ -104,7 +107,7 @@ export default function ImportPage() {
                     <Table.Td>{r.data.quantity}</Table.Td>
                     <Table.Td>{r.data.expiresAt ?? '—'}</Table.Td>
                     <Table.Td><Badge variant="light" color={r.ok ? 'brand' : 'gray'}>{r.action}</Badge></Table.Td>
-                    <Table.Td><Stack gap={0}>{r.errors.map((e: string) => <Text key={e} size="xs" c="red">{e}</Text>)}</Stack></Table.Td>
+                    <Table.Td><Stack gap={0}>{r.errors.map((e: string) => <Text key={e} size="xs" c="red">{e}</Text>)}{(r.warnings ?? []).map((w: string) => <Text key={w} size="xs" c="orange">{w}</Text>)}</Stack></Table.Td>
                   </Table.Tr>
                 ))}
               </Table.Tbody>

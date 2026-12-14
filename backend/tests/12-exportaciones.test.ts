@@ -35,10 +35,10 @@ describe('Reportes exportados', () => {
   it('ventas: mismas filas y totales que en pantalla, con números como números', async () => {
     const json = (await admin.get('/api/admin/reports/sales')).body;
     const { rows } = await xl('/api/admin/reports/sales?format=xlsx');
-    expect(rows[0]).toEqual(['SKU', 'Producto', 'Presentación', 'Unidades', 'Ventas (Q)', 'Costo (Q)', 'Ganancia (Q)', 'Margen %']);
+    expect(rows[0]).toEqual(['SKU', 'Producto', 'Presentación', 'Unidades', 'Ventas (Q)', 'Costo (Q)', 'Ganancia (Q)', 'Margen %', 'Unidades sin costo']);
     expect(rows).toHaveLength(json.rows.length + 1);
     for (const [i, r] of json.rows.entries()) {
-      expect(rows[i + 1]).toEqual([r.sku, r.product, r.presentation, r.units, r.revenue, r.cost, r.profit, r.margin]);
+      expect(rows[i + 1]).toEqual([r.sku, r.product, r.presentation, r.units, r.revenue, r.cost, r.profit, r.margin, r.unitsWithoutCost]);
     }
     const sumXlsx = rows.slice(1).reduce((s, r) => s + (r[4] as number), 0);
     expect(Math.round(sumXlsx * 100) / 100).toBe(json.summary.revenue);
@@ -109,7 +109,7 @@ describe('Ida y vuelta: lo cargado por Excel aparece igual en los reportes', () 
     await commitImport(admin, p.body.batchId);
     const { rows } = await xl('/api/admin/reports/inventory-value?format=xlsx');
     const r = rows.find((x) => x[0] === 'RT-1')!;
-    expect(r).toEqual(['RT-1', 'Ida Vuelta', '15 ml', 4, 2802, 5000]);
+    expect(r).toEqual(['RT-1', 'Ida Vuelta', '15 ml', 4, 2802, 5000, 0]);
   });
 
   it('la plantilla de productos lista las marcas y categorías actuales, incluso las recién creadas', async () => {

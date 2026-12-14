@@ -79,7 +79,8 @@ export async function stockSummary(variantIds: number[], tx: Db = prisma) {
 export interface NewLotInput {
   variantId: number;
   quantity: number;
-  unitCost: number;
+  /** null = costo aún desconocido: el lote entra igual y el costo se completa después (setLotCost). */
+  unitCost: number | null;
   lotCode?: string | null;
   expiresAt?: Date | null;
   supplierId?: number | null;
@@ -88,7 +89,7 @@ export interface NewLotInput {
   importBatchId?: number;
 }
 
-/** Entrada por compra: crea un lote con su costo y vencimiento. */
+/** Entrada por compra: crea un lote con su costo (opcional) y vencimiento. */
 export async function receiveLot(tx: Tx, i: NewLotInput) {
   if (i.quantity <= 0) throw badRequest('La cantidad debe ser mayor a cero');
   const variant = await tx.productVariant.findUnique({ where: { id: i.variantId }, select: { _count: { select: { kitComponents: true } } } });
@@ -102,7 +103,7 @@ export async function receiveLot(tx: Tx, i: NewLotInput) {
     data: {
       variantId: i.variantId,
       lotCode,
-      unitCost: i.unitCost,
+      unitCost: i.unitCost ?? null,
       quantityReceived: i.quantity,
       quantityOnHand: i.quantity,
       expiresAt: i.expiresAt ?? null,
@@ -111,7 +112,7 @@ export async function receiveLot(tx: Tx, i: NewLotInput) {
     },
   });
   await tx.stockMovement.create({
-    data: { variantId: i.variantId, lotId: lot.id, type: 'PURCHASE', quantity: i.quantity, unitCost: i.unitCost, userId: i.userId, importBatchId: i.importBatchId, reason: i.notes ?? null },
+    data: { variantId: i.variantId, lotId: lot.id, type: 'PURCHASE', quantity: i.quantity, unitCost: i.unitCost ?? null, userId: i.userId, importBatchId: i.importBatchId, reason: i.notes ?? null },
   });
   return lot;
 }
@@ -256,7 +257,8 @@ export async function returnOrderItems(orderId: number, userId: number, i: { ite
       const needs = item.variant.kitComponents.length
         ? item.variant.kitComponents.map((k) => ({ variantId: k.componentVariantId, qty: k.quantity * line.quantity }))
         : [{ variantId: item.variantId, qty: line.quantity }];
-      let cost = 0;
+      // null si alguna unidad salió de un lote sin costo: el reporte la muestra como "sin costo", no como Q0.
+      let cost: number | null = 0;
       for (const need of needs) {
         let remaining = need.qty;
         // El último lote usado primero: así regresan antes las unidades más recientes.
@@ -266,7 +268,7 @@ export async function returnOrderItems(orderId: number, userId: number, i: { ite
           const q = Math.min(fresh.quantity - fresh.returnedQty, remaining);
           if (q <= 0) continue;
           remaining -= q;
-          cost += q * Number(l.unitCost);
+          cost = cost == null || l.unitCost == null ? null : cost + q * Number(l.unitCost);
           await tx.orderItemLot.update({ where: { id: l.id }, data: { returnedQty: { increment: q } } });
           if (i.restock) {
             await tx.inventoryLot.update({ where: { id: l.lotId }, data: { quantityOnHand: { increment: q } } });
@@ -279,10 +281,37 @@ export async function returnOrderItems(orderId: number, userId: number, i: { ite
       }
       created.push(
         await tx.orderReturn.create({
-          data: { orderId, orderItemId: item.id, quantity: line.quantity, amount: Math.round(line.quantity * Number(item.unitPrice) * 100) / 100, cost: Math.round(cost * 100) / 100, restock: i.restock, reason: i.reason, userId },
+          data: { orderId, orderItemId: item.id, quantity: line.quantity, amount: Math.round(line.quantity * Number(item.unitPrice) * 100) / 100, cost: cost == null ? null : Math.round(cost * 100) / 100, restock: i.restock, reason: i.reason, userId },
         }),
       );
     }
     return created;
+  });
+}
+
+/**
+ * Registra o corrige el costo de un lote. Las salidas que se hicieron mientras el lote no tenía costo
+ * (despachos, mermas, ajustes y devoluciones con costo vacío) toman este costo, para que los reportes
+ * de ganancia ya las incluyan. Lo que ya tenía costo no se toca.
+ */
+export async function setLotCost(lotId: number, unitCost: number) {
+  return prisma.$transaction(async (tx) => {
+    const before = await tx.inventoryLot.findUnique({ where: { id: lotId }, select: { unitCost: true, lotCode: true } });
+    if (!before) throw new HttpError(404, 'Lote no encontrado');
+    await tx.inventoryLot.update({ where: { id: lotId }, data: { unitCost } });
+    const allocations = await tx.orderItemLot.updateMany({ where: { lotId, unitCost: null }, data: { unitCost } });
+    const movements = await tx.stockMovement.updateMany({ where: { lotId, unitCost: null }, data: { unitCost } });
+    // Devoluciones sin costo de artículos que salieron de este lote: se recalculan si ya todos sus lotes tienen costo.
+    const returns = await tx.orderReturn.findMany({ where: { cost: null, orderItem: { lots: { some: { lotId } } } }, include: { orderItem: { include: { lots: true } } } });
+    let fixedReturns = 0;
+    for (const r of returns) {
+      const lots = r.orderItem.lots;
+      if (lots.some((l) => l.unitCost == null)) continue;
+      // Costo promedio por unidad vendida del artículo (exacto cuando salió de un solo lote, que es lo usual).
+      const perSoldUnit = lots.reduce((s, l) => s + l.quantity * Number(l.unitCost), 0) / r.orderItem.quantity;
+      await tx.orderReturn.update({ where: { id: r.id }, data: { cost: Math.round(perSoldUnit * r.quantity * 100) / 100 } });
+      fixedReturns++;
+    }
+    return { before, allocations: allocations.count, movements: movements.count, returns: fixedReturns };
   });
 }
