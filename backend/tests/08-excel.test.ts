@@ -113,6 +113,26 @@ describe('Carga de productos', () => {
     expect(await prisma.product.count({ where: { name: { startsWith: 'Producto Malo' } } })).toBe(0);
   });
 
+  it('carga ingredientes clave, tipo de piel, modo de uso y precauciones', async () => {
+    const headers = [...PRODUCT_HEADERS, 'Ingredientes clave', 'Tipo de piel', 'Modo de uso', 'Precauciones'];
+    const buf = await xlsx(headers, [
+      ['TXT-1', 'Sérum Niacinamida', '30 ml', '', 'Limpiadores', 120, '', '', '', '', '', '', 'Niacinamida 10%, zinc', 'piel grasa, Acne', 'Aplicar 2 gotas de noche.', 'Usar protector solar.'],
+      ['TXT-2', 'Sérum Fantasma', '30 ml', '', '', 120, '', '', '', '', '', '', '', 'Piel Marciana', '', ''],
+    ]);
+    const p = await preview(admin, 'products', buf);
+    expect(p.body).toMatchObject({ total: 2, ok: 1, withErrors: 1 });
+    expect(p.body.rows[1].errors[0]).toMatch(/^El tipo de piel "Piel Marciana" no existe/);
+    await commit(admin, p.body.batchId, true);
+    const prod = await prisma.product.findFirstOrThrow({ where: { name: 'Sérum Niacinamida' }, include: { categories: { include: { category: true } } } });
+    expect(prod).toMatchObject({ keyIngredients: 'Niacinamida 10%, zinc', howToUse: 'Aplicar 2 gotas de noche.', precautions: 'Usar protector solar.' });
+    expect(prod.categories.map((c) => c.category.name).sort()).toEqual(['Acné', 'Limpiadores', 'Piel grasa']);
+
+    // Al actualizar, una celda vacía no borra el texto que ya tenía el producto.
+    const upd = await xlsx(headers, [['TXT-1', 'Sérum Niacinamida', '30 ml', '', '', 125, '', '', '', '', '', '', '', '', 'Aplicar 3 gotas.', '']]);
+    await commit(admin, (await preview(admin, 'products', upd)).body.batchId);
+    expect(await prisma.product.findUniqueOrThrow({ where: { id: prod.id } })).toMatchObject({ keyIngredients: 'Niacinamida 10%, zinc', howToUse: 'Aplicar 3 gotas.', precautions: 'Usar protector solar.' });
+  });
+
   it('SKU repetido en el archivo es un error', async () => {
     const buf = await xlsx(PRODUCT_HEADERS, [['REP-1', 'A', '1', '', '', 1, '', '', '', '', '', ''], ['rep-1', 'B', '1', '', '', 1, '', '', '', '', '', '']]);
     const p = await preview(admin, 'products', buf);

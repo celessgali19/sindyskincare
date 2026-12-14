@@ -28,6 +28,10 @@ export const COLUMNS: Record<ImportKind, { key: string; header: string; required
     { key: 'lot', header: 'Lote', width: 12, note: 'Opcional, vacío = automático.' },
     { key: 'expiresAt', header: 'Vencimiento', width: 14, note: 'AAAA-MM-DD o DD/MM/AAAA' },
     { key: 'description', header: 'Descripción', width: 40 },
+    { key: 'keyIngredients', header: 'Ingredientes clave', width: 32, note: 'Opcional. Se muestra en la pestaña Ingredientes clave.' },
+    { key: 'skinTypes', header: 'Tipo de piel', width: 24, note: 'Opcional. Debe existir como necesidad de piel en el panel (ver hoja Listas). Varios separados por coma.' },
+    { key: 'howToUse', header: 'Modo de uso', width: 32, note: 'Opcional. Se muestra en la pestaña Modo de uso.' },
+    { key: 'precautions', header: 'Precauciones', width: 32, note: 'Opcional. Se muestra en la pestaña Precauciones.' },
     { key: 'visible', header: 'Visible en tienda', width: 10, note: 'Sí / No (por defecto Sí)' },
   ],
   STOCK_ENTRIES: [
@@ -43,8 +47,8 @@ export const COLUMNS: Record<ImportKind, { key: string; header: string; required
 
 const EXAMPLES: Record<ImportKind, unknown[][]> = {
   PRODUCTS: [
-    ['CRV-LIMP-236', 'Limpiador Hidratante CeraVe', '236 ml', 'CeraVe', 'Limpiadores', 165, 110, 12, 'L2401', '2027-08-31', 'Limpiador suave para piel normal a seca', 'Sí'],
-    ['CRV-LIMP-473', 'Limpiador Hidratante CeraVe', '473 ml', 'CeraVe', 'Limpiadores', 265, 180, 6, 'L2401', '2027-08-31', 'Limpiador suave para piel normal a seca', 'Sí'],
+    ['CRV-LIMP-236', 'Limpiador Hidratante CeraVe', '236 ml', 'CeraVe', 'Limpiadores', 165, 110, 12, 'L2401', '2027-08-31', 'Limpiador suave para piel normal a seca', 'Ceramidas, ácido hialurónico', 'Piel seca, Piel sensible', 'Aplicar sobre la piel húmeda, masajear y enjuagar.', 'Evitar contacto con los ojos.', 'Sí'],
+    ['CRV-LIMP-473', 'Limpiador Hidratante CeraVe', '473 ml', 'CeraVe', 'Limpiadores', 265, 180, 6, 'L2401', '2027-08-31', 'Limpiador suave para piel normal a seca', 'Ceramidas, ácido hialurónico', 'Piel seca, Piel sensible', 'Aplicar sobre la piel húmeda, masajear y enjuagar.', 'Evitar contacto con los ojos.', 'Sí'],
   ],
   STOCK_ENTRIES: [['CRV-LIMP-236', 24, 105, 'L2511', '2028-02-28', 'Distribuidora XYZ', 'Compra noviembre']],
 };
@@ -66,20 +70,22 @@ export async function buildTemplate(kind: ImportKind): Promise<Buffer> {
     // Hoja con las marcas y categorías existentes + listas desplegables.
     const [brands, cats] = await Promise.all([prisma.brand.findMany({ orderBy: { name: 'asc' } }), prisma.category.findMany({ orderBy: { name: 'asc' } })]);
     const lists = wb.addWorksheet('Listas');
-    lists.columns = [{ header: 'Marcas', width: 24 }, { header: 'Categorías', width: 28 }];
-    const n = Math.max(brands.length, cats.length);
-    for (let i = 0; i < n; i++) lists.addRow([brands[i]?.name ?? null, cats[i]?.name ?? null]);
+    const skins = cats.filter((c) => c.kind === 'SKIN_NEED');
+    lists.columns = [{ header: 'Marcas', width: 24 }, { header: 'Categorías', width: 28 }, { header: 'Tipos de piel', width: 28 }];
+    const n = Math.max(brands.length, cats.length, skins.length);
+    for (let i = 0; i < n; i++) lists.addRow([brands[i]?.name ?? null, cats[i]?.name ?? null, skins[i]?.name ?? null]);
+    const colOf = (key: string) => ws.getColumn(key).letter;
     for (let row = 2; row <= 1000; row++) {
-      if (brands.length) ws.getCell(`D${row}`).dataValidation = { type: 'list', allowBlank: true, formulae: [`Listas!$A$2:$A$${brands.length + 1}`] };
-      if (cats.length) ws.getCell(`E${row}`).dataValidation = { type: 'list', allowBlank: true, formulae: [`Listas!$B$2:$B$${cats.length + 1}`] };
-      ws.getCell(`L${row}`).dataValidation = { type: 'list', allowBlank: true, formulae: ['"Sí,No"'] };
+      if (brands.length) ws.getCell(`${colOf('brand')}${row}`).dataValidation = { type: 'list', allowBlank: true, formulae: [`Listas!$A$2:$A$${brands.length + 1}`] };
+      if (cats.length) ws.getCell(`${colOf('categories')}${row}`).dataValidation = { type: 'list', allowBlank: true, formulae: [`Listas!$B$2:$B$${cats.length + 1}`] };
+      ws.getCell(`${colOf('visible')}${row}`).dataValidation = { type: 'list', allowBlank: true, formulae: ['"Sí,No"'] };
     }
   }
   const help = wb.addWorksheet('Instrucciones');
   help.getColumn(1).width = 110;
   const lines =
     kind === 'PRODUCTS'
-      ? ['Crea o actualiza productos y carga su primer inventario.', 'Una fila por presentación (SKU). Las columnas moradas oscuras son obligatorias.', 'Marca y Categoría deben existir ya en el panel (ver hoja Listas).', 'Si el SKU ya existe se actualizan nombre, precio y textos, y la cantidad entra como lote nuevo.', 'El costo es opcional: si no lo sabes déjalo vacío. El lote entra "sin costo" y lo completas después en Inventario > Lotes; mientras tanto los reportes de ganancia lo marcan como pendiente.', 'Borra las filas de ejemplo antes de subir. Verás una vista previa con errores antes de confirmar.']
+      ? ['Crea o actualiza productos y carga su primer inventario.', 'Una fila por presentación (SKU). Las columnas moradas oscuras son obligatorias.', 'Marca y Categoría deben existir ya en el panel (ver hoja Listas).', 'Si el SKU ya existe se actualizan nombre, precio y textos, y la cantidad entra como lote nuevo.', 'Ingredientes clave, Modo de uso y Precauciones son opcionales; vacío = no cambia lo que ya tenga el producto.', 'Tipo de piel se asigna como categoría de necesidad de piel (debe existir, ver hoja Listas). Varios separados por coma.', 'El costo es opcional: si no lo sabes déjalo vacío. El lote entra "sin costo" y lo completas después en Inventario > Lotes; mientras tanto los reportes de ganancia lo marcan como pendiente.', 'Borra las filas de ejemplo antes de subir. Verás una vista previa con errores antes de confirmar.']
       : ['Suma inventario a productos que ya existen. No cambia precios ni textos.', 'Cada fila crea un lote nuevo con su costo y vencimiento. El costo es opcional: vacío = se registra después en Inventario > Lotes.', 'Borra la fila de ejemplo antes de subir.'];
   lines.forEach((l) => help.addRow([l]));
   return Buffer.from(await wb.xlsx.writeBuffer());
@@ -119,7 +125,7 @@ const num = (s: string) => {
 // Límites de la base de datos: se revisan en la vista previa para que la confirmación nunca falle por esto.
 const MAX_MONEY = 9_999_999.99;
 const MAX_QTY = 100_000;
-const LIMITS = { sku: 64, name: 200, presentation: 80, lot: 64, supplier: 150, notes: 500 };
+const LIMITS = { sku: 64, name: 200, presentation: 80, lot: 64, supplier: 150, notes: 500, longText: 10000 };
 const twoDecimals = (n: number) => Math.abs(Math.round(n * 100) - n * 100) < 1e-6;
 /** Revisa un monto (precio o costo): número, no negativo, máximo 2 decimales y dentro del límite. */
 function moneyError(label: string, n: number | null): string | null {
@@ -200,6 +206,7 @@ export async function validateProducts(rows: { row: number; v: Record<string, st
   };
   const brandBy = lookup(brands);
   const catBy = lookup(cats);
+  const skinBy = lookup(cats.filter((c) => c.kind === 'SKIN_NEED'));
   const existing = new Map(variants.map((v) => [v.sku, v]));
   const seen = new Set<string>(rows.map((r) => normalizeSku(r.v.sku)).filter(Boolean));
   const inFile = new Set<string>();
@@ -221,7 +228,7 @@ export async function validateProducts(rows: { row: number; v: Record<string, st
     inFile.add(sku);
     if (!v.name) errors.push('Nombre vacío');
     if (!v.presentation) errors.push('Presentación vacía');
-    for (const e of [tooLong('SKU', sku, LIMITS.sku), tooLong('Nombre', v.name, LIMITS.name), tooLong('Presentación', v.presentation, LIMITS.presentation), tooLong('Lote', v.lot, LIMITS.lot)]) if (e) errors.push(e);
+    for (const e of [tooLong('SKU', sku, LIMITS.sku), tooLong('Nombre', v.name, LIMITS.name), tooLong('Presentación', v.presentation, LIMITS.presentation), tooLong('Lote', v.lot, LIMITS.lot), tooLong('Descripción', v.description, LIMITS.longText), tooLong('Ingredientes clave', v.keyIngredients, LIMITS.longText), tooLong('Modo de uso', v.howToUse, LIMITS.longText), tooLong('Precauciones', v.precautions, LIMITS.longText)]) if (e) errors.push(e);
     const price = num(v.price);
     if (price == null) errors.push('Precio inválido');
     else if (moneyError('Precio', price)) errors.push(moneyError('Precio', price)!);
@@ -249,6 +256,13 @@ export async function validateProducts(rows: { row: number; v: Record<string, st
       if (!c) errors.push(`La categoría "${name}" no existe en el panel`);
       else categoryIds.push(c.id);
     }
+    // Tipo de piel: categorías de necesidad de piel ("Piel grasa", "Acné").
+    const skinNames = skinBy.has(v.skinTypes) ? [v.skinTypes] : v.skinTypes.split(',').map((s) => s.trim()).filter(Boolean);
+    for (const name of skinNames) {
+      const c = skinBy.get(name);
+      if (!c) errors.push(`El tipo de piel "${name}" no existe en el panel (créalo como categoría de necesidad de piel)`);
+      else if (!categoryIds.includes(c.id)) categoryIds.push(c.id);
+    }
     const ex0 = existing.get(sku);
     if (v.lot && quantity > 0 && ex0?.lots.some((l) => l.lotCode.toLowerCase() === v.lot.toLowerCase())) errors.push(`El lote ${v.lot} ya existe para este SKU`);
     if (quantity > 0 && ex0 && (ex0._count.kitComponents > 0 || ex0.product.isKit)) errors.push('Es un kit: su stock sale de sus componentes, carga la cantidad a cada producto que lo forma');
@@ -269,7 +283,7 @@ export async function validateProducts(rows: { row: number; v: Record<string, st
       errors,
       warnings,
       action: (ex ? (quantity > 0 ? 'Actualizar y sumar lote' : 'Actualizar') : quantity > 0 ? 'Crear con inventario' : 'Crear') + (generated ? ' (SKU generado)' : ''),
-      data: { sku, name: v.name, presentation: v.presentation, brandId, brand: v.brand, categoryIds, categories: v.categories, price, cost, quantity, lot: v.lot || null, expiresAt: expiresAt instanceof Date ? expiresAt.toISOString().slice(0, 10) : null, description: v.description || null, visible },
+      data: { sku, name: v.name, presentation: v.presentation, brandId, brand: v.brand, categoryIds, categories: v.categories, price, cost, quantity, lot: v.lot || null, expiresAt: expiresAt instanceof Date ? expiresAt.toISOString().slice(0, 10) : null, description: v.description || null, keyIngredients: v.keyIngredients || null, skinTypes: v.skinTypes || null, howToUse: v.howToUse || null, precautions: v.precautions || null, visible },
     });
   }
   return out;
@@ -345,7 +359,7 @@ export async function applyImport(kind: ImportKind, rows: RowResult[], userId: n
         let variant = await tx.productVariant.findUnique({ where: { sku } });
         if (variant) {
           await tx.productVariant.update({ where: { id: variant.id }, data: { price: d.price as number, presentation: d.presentation as string } });
-          await tx.product.update({ where: { id: variant.productId }, data: { name: d.name as string, brandId: (d.brandId as number) ?? undefined, ...(d.description ? { description: d.description as string } : {}), ...(d.visible !== undefined ? { visible: d.visible as boolean } : {}) } });
+          await tx.product.update({ where: { id: variant.productId }, data: { name: d.name as string, brandId: (d.brandId as number) ?? undefined, ...(d.description ? { description: d.description as string } : {}), ...(d.keyIngredients ? { keyIngredients: d.keyIngredients as string } : {}), ...(d.howToUse ? { howToUse: d.howToUse as string } : {}), ...(d.precautions ? { precautions: d.precautions as string } : {}), ...(d.visible !== undefined ? { visible: d.visible as boolean } : {}) } });
         } else {
           const sibling = await tx.product.findFirst({ where: { name: d.name as string, brandId: (d.brandId as number) ?? null } });
           let productId = sibling?.id;
@@ -353,7 +367,7 @@ export async function applyImport(kind: ImportKind, rows: RowResult[], userId: n
             const base = slugify(`${d.name}`);
             let slug = base;
             for (let i = 2; await tx.product.findUnique({ where: { slug } }); i++) slug = `${base}-${i}`;
-            productId = (await tx.product.create({ data: { name: d.name as string, slug, brandId: d.brandId as number | null, description: d.description as string | null, visible: (d.visible as boolean | undefined) ?? true } })).id;
+            productId = (await tx.product.create({ data: { name: d.name as string, slug, brandId: d.brandId as number | null, description: d.description as string | null, keyIngredients: (d.keyIngredients as string | null) ?? null, howToUse: (d.howToUse as string | null) ?? null, precautions: (d.precautions as string | null) ?? null, visible: (d.visible as boolean | undefined) ?? true } })).id;
           }
           variant = await tx.productVariant.create({ data: { productId, sku, presentation: d.presentation as string, price: d.price as number } });
         }
