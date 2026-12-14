@@ -4,7 +4,7 @@ import readXlsxFile from 'read-excel-file/node';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { looseKey, normalizeName, normalizeSku, slugify } from '../lib/normalize';
-import { receiveLot } from './inventory';
+import { receiveLot, stockSummary } from './inventory';
 import { buildSku, uniqueSku } from '../lib/sku';
 
 export type ImportKind = 'PRODUCTS' | 'STOCK_ENTRIES';
@@ -88,6 +88,50 @@ export async function buildTemplate(kind: ImportKind): Promise<Buffer> {
       ? ['Crea o actualiza productos y carga su primer inventario.', 'Una fila por presentación (SKU). Las columnas moradas oscuras son obligatorias.', 'Marca y Categoría deben existir ya en el panel (ver hoja Listas).', 'Si el SKU ya existe se actualizan nombre, precio y textos, y la cantidad entra como lote nuevo.', 'Ingredientes clave, Modo de uso y Precauciones son opcionales; vacío = no cambia lo que ya tenga el producto.', 'Tipo de piel se asigna como categoría de necesidad de piel (debe existir, ver hoja Listas). Varios separados por coma.', 'El costo es opcional: si no lo sabes déjalo vacío. El lote entra "sin costo" y lo completas después en Inventario > Lotes; mientras tanto los reportes de ganancia lo marcan como pendiente.', 'Borra las filas de ejemplo antes de subir. Verás una vista previa con errores antes de confirmar.']
       : ['Suma inventario a productos que ya existen. No cambia precios ni textos.', 'Cada fila crea un lote nuevo con su costo y vencimiento. El costo es opcional: vacío = se registra después en Inventario > Lotes.', 'Borra la fila de ejemplo antes de subir.'];
   lines.forEach((l) => help.addRow([l]));
+  return Buffer.from(await wb.xlsx.writeBuffer());
+}
+
+// ── Exportación ──
+// Mismas columnas que la plantilla de productos: el archivo se puede editar y volver a subir para cambiar
+// precios y textos en bloque. No lleva Cantidad, Costo, Lote ni Vencimiento: al subirlo de nuevo
+// crearían un lote y duplicarían las existencias. Existencias y Disponible son solo informativas
+// (la carga ignora columnas que no conoce).
+const EXPORT_SKIP = new Set(['cost', 'quantity', 'lot', 'expiresAt']);
+
+export async function buildProductsExport(where: Prisma.ProductWhereInput): Promise<Buffer> {
+  const products = await prisma.product.findMany({
+    where,
+    orderBy: [{ name: 'asc' }, { id: 'asc' }],
+    include: { brand: { select: { name: true } }, categories: { select: { category: { select: { name: true, kind: true } } } }, variants: { orderBy: { sortOrder: 'asc' } } },
+  });
+  const stock = await stockSummary(products.flatMap((p) => p.variants.map((v) => v.id)));
+  const cols = [
+    ...COLUMNS.PRODUCTS.filter((c) => !EXPORT_SKIP.has(c.key)),
+    { key: 'onHand', header: 'Existencias', width: 12, note: 'Solo informativa: no se usa al volver a subir el archivo.' },
+    { key: 'available', header: 'Disponible', width: 12, note: 'Existencias vendibles menos lo apartado en pedidos. Solo informativa.' },
+  ];
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet('Productos');
+  ws.columns = cols.map((c) => ({ header: c.header, key: c.key, width: c.width }));
+  ws.getRow(1).eachCell((cell, i) => {
+    const c = cols[i - 1] as { required?: boolean; note?: string };
+    cell.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: c.required ? 'FF6B3A7D' : 'FF9A7AA8' } };
+    if (c.note) cell.note = c.note;
+  });
+  ws.views = [{ state: 'frozen', ySplit: 1 }];
+  for (const p of products) {
+    const catsOf = (skin: boolean) => p.categories.filter((c) => (c.category.kind === 'SKIN_NEED') === skin).map((c) => c.category.name).join(', ');
+    for (const v of p.variants) {
+      const st = stock.get(v.id)!;
+      ws.addRow({
+        sku: v.sku, name: p.name, presentation: v.presentation, brand: p.brand?.name ?? '', categories: catsOf(false), price: Number(v.price),
+        description: p.description ?? '', keyIngredients: p.keyIngredients ?? '', skinTypes: catsOf(true), howToUse: p.howToUse ?? '', precautions: p.precautions ?? '',
+        visible: p.visible ? 'Sí' : 'No', onHand: st.onHand, available: st.available,
+      });
+    }
+  }
+  ws.getColumn('price').numFmt = '#,##0.00';
   return Buffer.from(await wb.xlsx.writeBuffer());
 }
 

@@ -1,12 +1,12 @@
 import { useState } from 'react';
 import { Badge, Button, Group, Image, Pagination, Paper, Select, Stack, Table, Text, TextInput, ScrollArea } from '@mantine/core';
 import { useDebouncedValue } from '@mantine/hooks';
-import { IconPlus, IconSearch } from '@tabler/icons-react';
+import { IconDownload, IconPlus, IconSearch } from '@tabler/icons-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { PageHeader, YesNo } from '../components/ui';
 import { useApi } from '../lib/hooks';
 import { useAuth } from '../lib/auth';
-import { qs } from '../lib/api';
+import { download, qs } from '../lib/api';
 import { q } from '../lib/format';
 
 export default function ProductsPage() {
@@ -23,7 +23,12 @@ export default function ProductsPage() {
 
   return (
     <>
-      <PageHeader title="Productos" description="Catálogo, presentaciones, precios y existencias" actions={isAdmin && <Button leftSection={<IconPlus size={16} />} onClick={() => nav('/productos/nuevo')}>Nuevo producto</Button>} />
+      <PageHeader title="Productos" description="Catálogo, presentaciones, precios y existencias" actions={isAdmin && (
+        <Group gap="xs">
+          <Button variant="light" leftSection={<IconDownload size={16} />} onClick={() => download(`/admin/products/export${qs({ q: debounced, brandId, categoryId })}`)}>Descargar Excel</Button>
+          <Button leftSection={<IconPlus size={16} />} onClick={() => nav('/productos/nuevo')}>Nuevo producto</Button>
+        </Group>
+      )} />
       <Paper withBorder p="md">
         <Group mb="md" grow preventGrowOverflow={false} wrap="wrap">
           <TextInput leftSection={<IconSearch size={16} />} placeholder="Nombre, SKU o código de barras" value={search} onChange={(e) => { setSearch(e.currentTarget.value); setPage(1); }} miw={220} />

@@ -12,6 +12,7 @@ import { audit } from '../lib/audit';
 import { effectivePrice } from '../lib/pricing';
 import { getSettings } from '../lib/settings';
 import { stockSummary } from '../services/inventory';
+import { buildProductsExport } from '../services/excel';
 import { deleteImage, saveImage, sniffImage } from '../services/storage';
 
 const r = Router();
@@ -85,14 +86,25 @@ async function present(products: FullProduct[]) {
   }));
 }
 
+const listFilters = pagination.extend({ brandId: z.coerce.number().int().optional(), categoryId: z.coerce.number().int().optional(), visible: z.enum(['true', 'false']).optional() });
+const listWhere = (q: z.infer<typeof listFilters>): Prisma.ProductWhereInput => ({
+  ...(q.q ? { OR: [{ name: { contains: q.q } }, { variants: { some: { sku: { contains: q.q } } } }, { variants: { some: { barcode: q.q } } }] } : {}),
+  ...(q.brandId ? { brandId: q.brandId } : {}),
+  ...(q.categoryId ? { categories: { some: { categoryId: q.categoryId } } } : {}),
+  ...(q.visible ? { visible: q.visible === 'true' } : {}),
+});
+
+// Descarga en Excel de los productos (con los mismos filtros que la lista), una fila por presentación.
+r.get('/export', adminOnly, ah(async (req, res) => {
+  const buf = await buildProductsExport(listWhere(query(req, listFilters)));
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', `attachment; filename="productos-${new Date().toISOString().slice(0, 10)}.xlsx"`);
+  res.send(buf);
+}));
+
 r.get('/', ah(async (req, res) => {
-  const q = query(req, pagination.extend({ brandId: z.coerce.number().int().optional(), categoryId: z.coerce.number().int().optional(), visible: z.enum(['true', 'false']).optional() }));
-  const where: Prisma.ProductWhereInput = {
-    ...(q.q ? { OR: [{ name: { contains: q.q } }, { variants: { some: { sku: { contains: q.q } } } }, { variants: { some: { barcode: q.q } } }] } : {}),
-    ...(q.brandId ? { brandId: q.brandId } : {}),
-    ...(q.categoryId ? { categories: { some: { categoryId: q.categoryId } } } : {}),
-    ...(q.visible ? { visible: q.visible === 'true' } : {}),
-  };
+  const q = query(req, listFilters);
+  const where = listWhere(q);
   const [total, rows] = await Promise.all([
     prisma.product.count({ where }),
     prisma.product.findMany({ where, include, orderBy: { updatedAt: 'desc' }, skip: (q.page - 1) * q.pageSize, take: q.pageSize }),
