@@ -126,12 +126,12 @@ describe('Ida y vuelta: lo cargado por Excel aparece igual en los reportes', () 
 describe('Descarga de productos', () => {
   it('una fila por presentación, con existencias, respetando los filtros de la lista', async () => {
     const { rows } = await xl('/api/admin/products/export?q=EXP-');
-    expect(rows[0]).toEqual(['SKU', 'Nombre', 'Presentación', 'Marca', 'Categoría', 'Precio (Q)', 'Descripción', 'Ingredientes clave', 'Tipo de piel', 'Modo de uso', 'Precauciones', 'Visible en tienda', 'Existencias', 'Disponible']);
+    expect(rows[0]).toEqual(['SKU', 'Nombre', 'Presentación', 'Marca', 'Categoría', 'Precio (Q)', 'Descripción', 'Ingredientes clave', 'Modo de uso', 'Precauciones', 'Visible en tienda', 'Existencias', 'Disponible']);
     expect(rows.slice(1).map((r) => r[0]).sort()).toEqual(['EXP-1', 'EXP-2', 'EXP-3']);
     const uno = rows.find((r) => r[0] === 'EXP-1')!;
     expect(uno.slice(0, 3)).toEqual(['EXP-1', 'Exportable Uno', '30 ml']);
     expect(uno[5]).toBe(120);
-    expect(uno[12]).toBe(7); // 10 recibidas - 2 vendidas - 1 merma
+    expect(uno[11]).toBe(7); // 10 recibidas - 2 vendidas - 1 merma
     // El nombre con "=" llega como texto.
     expect(rows.find((r) => r[0] === 'EXP-2')![1]).toBe('=HYPERLINK("http://malo.test","clic")');
   });
@@ -143,7 +143,7 @@ describe('Descarga de productos', () => {
     expect(p.body.rows[0].action).toBe('Actualizar');
     await commitImport(admin, p.body.batchId);
     const { rows } = await xl('/api/admin/products/export?q=EXP-1');
-    expect(rows[1][12]).toBe(7);
+    expect(rows[1][11]).toBe(7);
   });
 
   it('el operador no puede descargarlo', async () => {

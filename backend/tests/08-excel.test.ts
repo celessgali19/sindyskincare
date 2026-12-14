@@ -113,19 +113,17 @@ describe('Carga de productos', () => {
     expect(await prisma.product.count({ where: { name: { startsWith: 'Producto Malo' } } })).toBe(0);
   });
 
-  it('carga ingredientes clave, tipo de piel, modo de uso y precauciones', async () => {
+  it('carga ingredientes clave, modo de uso y precauciones (una columna "Tipo de piel" se ignora)', async () => {
     const headers = [...PRODUCT_HEADERS, 'Ingredientes clave', 'Tipo de piel', 'Modo de uso', 'Precauciones'];
     const buf = await xlsx(headers, [
-      ['TXT-1', 'Sérum Niacinamida', '30 ml', '', 'Limpiadores', 120, '', '', '', '', '', '', 'Niacinamida 10%, zinc', 'piel grasa, Acne', 'Aplicar 2 gotas de noche.', 'Usar protector solar.'],
-      ['TXT-2', 'Sérum Fantasma', '30 ml', '', '', 120, '', '', '', '', '', '', '', 'Piel Marciana', '', ''],
+      ['TXT-1', 'Sérum Niacinamida', '30 ml', '', 'Limpiadores', 120, '', '', '', '', '', '', 'Niacinamida 10%, zinc', 'Piel Marciana', 'Aplicar 2 gotas de noche.', 'Usar protector solar.'],
     ]);
     const p = await preview(admin, 'products', buf);
-    expect(p.body).toMatchObject({ total: 2, ok: 1, withErrors: 1 });
-    expect(p.body.rows[1].errors[0]).toMatch(/^El tipo de piel "Piel Marciana" no existe/);
-    await commit(admin, p.body.batchId, true);
+    expect(p.body).toMatchObject({ total: 1, ok: 1, withErrors: 0 });
+    await commit(admin, p.body.batchId);
     const prod = await prisma.product.findFirstOrThrow({ where: { name: 'Sérum Niacinamida' }, include: { categories: { include: { category: true } } } });
     expect(prod).toMatchObject({ keyIngredients: 'Niacinamida 10%, zinc', howToUse: 'Aplicar 2 gotas de noche.', precautions: 'Usar protector solar.' });
-    expect(prod.categories.map((c) => c.category.name).sort()).toEqual(['Acné', 'Limpiadores', 'Piel grasa']);
+    expect(prod.categories.map((c) => c.category.name)).toEqual(['Limpiadores']);
 
     // Al actualizar, una celda vacía no borra el texto que ya tenía el producto.
     const upd = await xlsx(headers, [['TXT-1', 'Sérum Niacinamida', '30 ml', '', '', 125, '', '', '', '', '', '', '', '', 'Aplicar 3 gotas.', '']]);
